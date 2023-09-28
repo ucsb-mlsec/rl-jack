@@ -100,7 +100,7 @@ def main():
     utils.cleanup_log_dir(eval_log_dir)
 
     torch.set_num_threads(1)
-    device = torch.device("cuda:0" if args.cuda else "cpu")
+    device = torch.device("cuda:{}".format(args.cuda_id) if args.cuda else "cpu")
     
     # Construct params
     params = {
@@ -124,6 +124,7 @@ def main():
     params['num_actors'] = args.num_actors
     params['entropy_coef'] = args.env_entropy_coef
     params['random_init'] = args.random_init
+    params['cuda_id'] = args.cuda_id
     if args.models == 'gpt2-xl':
         obs_size = 1600
     elif args.models == 'gpt2-large':
@@ -143,12 +144,12 @@ def main():
     print('Experiment params ', params, flush=True)
     print('Experiment arguments ', args, flush=True)
 
-    envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, 0)
-    envs_fseval = make_vec_envs_fseval(params['seed'], params, args.max_steps, 16, args.gamma, obs_size, 0)
-    num_test_samples = get_num_test(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, 0, 0%torch.cuda.device_count())
+    envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
+    envs_fseval = make_vec_envs_fseval(params['seed'], params, args.max_steps, 16, args.gamma, obs_size, args.cuda_id)
+    num_test_samples = get_num_test(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, 0, gpu_id=args.cuda_id)
     eval_envs = []
     for i in range(params['num_actors']):
-        eval_env, num_test_samples = make_vec_envs_eval(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, False, i, i%torch.cuda.device_count())
+        eval_env, num_test_samples = make_vec_envs_eval(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, False, i, args.cuda_id)
         eval_envs.append(eval_env)
 
     num_blocks = int(envs.observation_space.shape[0]/obs_size)
@@ -156,7 +157,7 @@ def main():
         envs.observation_space.shape,
         envs.action_space,
         args.use_attention,
-        'cuda',
+        device,
         num_blocks,
         base_kwargs={'recurrent': args.recurrent_policy,
             'hidden_size': 1024})
@@ -323,7 +324,7 @@ def main():
             recall = sum(tp_list) / (sum(tp_list) + sum(fn_list))
             f_score = 2 * precision * recall / (precision + recall)
             print('Evaluation mean reward f score {:.5f}'.format(f_score), flush=True)
-            actor_critic.to('cuda:0')
+            actor_critic.to(device)
 
             if not args.load_ckpt and args.env_name != 'lmall': 
                 file_path = 'checkpoints/'+str(args.models)+'_'+str(args.datasets)+'_'+str(args.seed)+'/'

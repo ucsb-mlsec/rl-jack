@@ -309,8 +309,8 @@ class LMForwardEnvNoPrefix(gym.Env):
 
 
     # Prefix editing
-    parser = Parser.load('crf-con-en')
-    prefix_candidate = detokenize(word_tokenize("The task is to do sentiment analysis"))
+    # parser = Parser.load('crf-con-en')
+    # prefix_candidate = detokenize(word_tokenize("The task is to do sentiment analysis"))
     self.prompt_swap_length = int(params['num_shots']*(params['num_shots']-1)/2) + 1 + params['num_shots']
     self.prefix_phrase_total_length = self.prompt_swap_length + params['num_shots'] * (params['example_pool_size'] - params['num_shots'])
 
@@ -503,14 +503,8 @@ class LMForwardEnvNoPrefix(gym.Env):
     label_probs = all_label_probs / np.sum(all_label_probs, axis=-1, keepdims=True)
     
     self.steps += 1
-    if self.loss_type == 'ce':
-        onehot = np.zeros((all_label_probs.shape))
-        onehot[np.arange(all_label_probs.shape[0]), np.array(self.subset_labels)] = 1
-        loss = -np.sum(onehot*np.log(label_probs+1e-6), axis=-1)
-        entropy = -np.sum(label_probs*np.log(label_probs+1e-6), axis=-1)
-        reward = self.previous_loss - self.entropy_coef * entropy - loss
-        self.previous_loss = copy.deepcopy(loss)
-    elif self.loss_type == 'step':
+    
+    if self.loss_type == 'step':
         predicts = np.argmax(label_probs, axis=-1)
         correct = (predicts == np.array(self.subset_labels)).astype(float)
         correct_probs = label_probs[np.arange(all_label_probs.shape[0]), np.array(self.subset_labels)]
@@ -528,52 +522,6 @@ class LMForwardEnvNoPrefix(gym.Env):
         step_reward = step_reward.numpy()
         reward = step_reward - self.previous_loss
         self.previous_loss = copy.deepcopy(step_reward)
-    elif self.loss_type == 'acc':
-        predicts = np.argmax(label_probs, axis=-1)
-        entropy = -np.sum(label_probs*np.log(label_probs+1e-6), axis=-1)
-        correct = (predicts == np.array(self.subset_labels)).astype(float) * 2 - 1 + self.entropy_coef * entropy
-        reward = correct - self.previous_loss
-        self.previous_loss = copy.deepcopy(correct)
-    if self.loss_type == 'ce_sparse':
-        onehot = np.zeros((all_label_probs.shape))
-        onehot[np.arange(all_label_probs.shape[0]), np.array(self.subset_labels)] = 1
-        loss = -np.sum(onehot*np.log(label_probs+1e-6), axis=-1)
-        entropy = -np.sum(label_probs*np.log(label_probs+1e-6), axis=-1)
-        reward = -loss
-        self.previous_loss = copy.deepcopy(loss)
-        if self.steps >= self.max_steps:
-            reward = reward
-        else:
-            reward = reward * 0
-    elif self.loss_type == 'step_sparse':
-        predicts = np.argmax(label_probs, axis=-1)
-        correct = (predicts == np.array(self.subset_labels)).astype(float)
-        correct_probs = label_probs[np.arange(all_label_probs.shape[0]), np.array(self.subset_labels)]
-        not_label_probs = torch.where(
-            torch.Tensor(label_probs) == torch.Tensor(correct_probs).unsqueeze(1),
-            torch.Tensor([-1]), torch.Tensor(label_probs))
-        # [batch_size, num_classes]
-        max_not_label_probs, _ = torch.max(not_label_probs, -1)
-        # [batch_size, 1]
-
-        # Compute piecewise gap reward
-        gap = (torch.Tensor(correct_probs) - max_not_label_probs)
-        correct = (gap > 0).long()
-        step_reward = gap * (self.correct_bonus * correct + self.incorrect_bonus * (1 - correct))
-        step_reward = step_reward.numpy()
-        if self.steps >= self.max_steps:
-            reward = step_reward
-        else:
-            reward = step_reward * 0
-    elif self.loss_type == 'acc_sparse':
-        predicts = np.argmax(label_probs, axis=-1)
-        entropy = -np.sum(label_probs*np.log(label_probs+1e-6), axis=-1)
-        correct = (predicts == np.array(self.subset_labels)).astype(float) * 2 - 1 + self.entropy_coef * entropy
-        reward = correct
-        if self.steps >= self.max_steps:
-            reward = reward
-        else:
-            reward = reward * 0
 
     # Reward Scaling
     reward = reward * self.rew_scale
@@ -682,6 +630,8 @@ class LMForwardEnvNoPrefix(gym.Env):
         verbalized_pool = self.add_prompt_sentence_pool
         subset_sentences = self.subset_sentences
     raw_resp, obs = get_model_response_parallel(self.params, self.model, self.tokenizer, verbalized_prompt, self.current_prompt_labels, subset_sentences)
+    print("verbalized_prompt", verbalized_prompt)
+    print("add_current_prompt", self.add_prompt_sentence_pool)
     all_label_probs = get_label_probs(self.params, raw_resp, verbalized_prompt, self.current_prompt_labels, subset_sentences)
 
     if self.evaluate:

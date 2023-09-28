@@ -76,7 +76,7 @@ def make_env(seed, params, max_steps, num_processes, obs_size):
             raw_all_train_sentences, raw_all_train_labels = all_train_sentences, all_train_labels
 
         if params['env_name'] == 'lmnoprefix':
-            env = LMForwardEnvNoPrefix(params, raw_train_sentences, raw_train_labels, raw_all_train_sentences, raw_all_train_labels, raw_pool_sentences, raw_pool_labels, all_train_sentences, all_train_labels, max_steps, num_processes, obs_size, entropy_coef=params['entropy_coef'], loss_type=params['rew_type'], verbalizer=params['verbalizer'])
+            env = LMForwardEnvNoPrefix(params, raw_train_sentences, raw_train_labels, raw_all_train_sentences, raw_all_train_labels, raw_pool_sentences, raw_pool_labels, all_train_sentences, all_train_labels, max_steps, num_processes, obs_size, gpu_id=params['cuda_id'], entropy_coef=params['entropy_coef'], loss_type=params['rew_type'], verbalizer=params['verbalizer'])
         print('Finish Build Environment')
  
         # If the input has shape (W,H,3), wrap for PyTorch convolutions
