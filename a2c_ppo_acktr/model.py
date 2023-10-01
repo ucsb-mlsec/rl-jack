@@ -146,9 +146,9 @@ class Policy(nn.Module):
                     cfg = GPT.get_default_config()
                     cfg.model_type = 'gpt-nano'
                     cfg.block_size = block_size
-                    cfg.input_size = int(obs_shape[0] / cfg.block_size)
+                    cfg.input_size = int((obs_shape[0] - 4) / cfg.block_size)
                     cfg.device = device
-                    cfg.act_size = action_space.n
+                    cfg.act_size = action_space.nvec
                     self.base = GPT(cfg)
                 else:
                     base = MLPBase
@@ -165,6 +165,9 @@ class Policy(nn.Module):
         elif action_space.__class__.__name__ == "MultiBinary":
             num_outputs = action_space.shape[0]
             self.dist = Bernoulli(self.base.output_size, num_outputs)
+        elif action_space.__class__.__name__ == "MultiDiscrete":
+            num_outputs = action_space.nvec
+            self.dist = MultiCategorical(self.base.output_size, num_outputs)
         else:
             raise NotImplementedError
 
@@ -192,7 +195,7 @@ class Policy(nn.Module):
         action_log_probs = dist.log_probs(action)
         dist_entropy = dist.entropy().mean()
 
-        return value, action, action_log_probs, rnn_hxs
+        return value, action.squeeze(), action_log_probs.squeeze(), rnn_hxs
 
     def get_value(self, inputs, rnn_hxs, masks):
         value, _, _ = self.base(inputs, rnn_hxs, masks)
@@ -205,7 +208,7 @@ class Policy(nn.Module):
         action_log_probs = dist.log_probs(action)
         dist_entropy = dist.entropy().mean()
 
-        return value, action_log_probs, dist_entropy, rnn_hxs
+        return value, action_log_probs.squeeze(), dist_entropy, rnn_hxs
 
 
 class NNBase(nn.Module):
@@ -482,7 +485,7 @@ class GPT(nn.Module):
         super().__init__()
         # assert config.vocab_size is not None
         assert config.block_size is not None
-        config.block_size += 1
+        config.block_size += 2
         self.block_size = config.block_size
 
         type_given = config.model_type is not None
@@ -510,14 +513,19 @@ class GPT(nn.Module):
 
         self.wte = nn.Linear(config.input_size, config.n_embd)
         self.wpe = nn.Embedding(config.block_size, config.n_embd)
-        self.wae = nn.Embedding(config.act_size, config.n_embd)
+        if isinstance(config.act_size, np.ndarray):
+            self.wae_loc = nn.Embedding(config.act_size[0], config.n_embd)
+            self.wae_id = nn.Embedding(config.act_size[1], config.n_embd)
+        else:
+            self.wae = nn.Embedding(config.act_size, config.n_embd)
         self.drop = nn.Dropout(config.embd_pdrop)
         self.h = nn.ModuleList([Block(config) for _ in range(config.n_layer)])
         self.ln_f = nn.LayerNorm(config.n_embd)
         self.base = MLPBase(config.n_embd * config.block_size, recurrent=False, hidden_size=1024)
         self._hidden_size = 1024
         self._recurrent = False
-        self.normalizer = Normalizer((config.block_size - 1) * config.input_size + 3, device=config.device)
+        self.normalizer = Normalizer((config.block_size - 2) * config.input_size + 4, device=config.device)
+        self.config = config
 
         # init all weights, and apply a special scaled init to the residual projections, per GPT-2 paper
         self.apply(self._init_weights)
@@ -628,19 +636,25 @@ class GPT(nn.Module):
 
     def forward(self, idx, rnn_hxs, masks):
         device = idx.device
-        action = idx[:, -1].long()
-        terminal_steps = idx[:, -3:-1]
-        idx = self.normalizer.normalize(idx)[:, :-3]
-        idx = idx.reshape(idx.shape[0], self.block_size - 1, -1)
+        action = idx[:, -2:].long()
+   
+        idx = self.normalizer.normalize(idx)[:, :-4]
+        idx = idx.reshape(idx.shape[0], self.block_size - 2, -1)
         b, t, _ = idx.size()
         assert t <= self.block_size, f"Cannot forward sequence of length {t}, block size is only {self.block_size}"
-        pos = torch.arange(0, t + 1, dtype=torch.long, device=device).unsqueeze(0) # shape (1, t)
+        pos = torch.arange(0, t + 2, dtype=torch.long, device=device).unsqueeze(0) # shape (1, t)
 
         # forward the GPT model itself
         tok_emb = self.wte(idx) # token embeddings of shape (b, t, n_embd)
-        act_emb = self.wae(action).unsqueeze(1)
-        tok_emb = torch.cat([tok_emb, act_emb], dim=1)
+        if isinstance(self.config.act_size, np.ndarray):
+            act_emb_loc = self.wae_loc(action[:, 0]).unsqueeze(1)
+            act_emb_id = self.wae_id(action[:, 1]).unsqueeze(1)
+            act_emb = torch.concat((act_emb_loc, act_emb_id), dim=1) # (b, 2t, n_embd)
+        else:
+            act_emb = self.wae(action).unsqueeze(1)
+        tok_emb = torch.cat([tok_emb, act_emb], dim=1) # (b, 3t, n_embd)
         pos_emb = self.wpe(pos) # position embeddings of shape (1, t, n_embd)
+
         x = self.drop(tok_emb + pos_emb)
         for block in self.h:
             x = block(x)

@@ -80,11 +80,18 @@ class FixedMultiCategorical(torch.distributions.Distribution):
         ]
 
     def log_probs(self, actions):
+        lists = []
+        for dist, action in zip(self._dists, torch.unbind(actions, dim=1)):
+            logps = dist.log_probs(action)
+            lists.append(logps)
+        return torch.stack(lists, dim=1)
+        '''
         return torch.stack(
             [dist.log_prob(action)
                 for dist, action in zip(self._dists, torch.unbind(actions, dim=1))],
             dim=1,
         ).sum(dim=1)
+        '''
 
     def entropy(self):
         return torch.stack([dist.entropy() for dist in self._dists], dim=1).sum(dim=1)
@@ -111,7 +118,7 @@ class MultiCategorical(nn.Module):
             lambda x: nn.init.constant_(x, 0),
             gain=0.01)
 
-        self.linear = nn.ModuleList([init_(nn.Linear(num_inputs, _num_outputs.n)) for _num_outputs in num_outputs])
+        self.linear = nn.ModuleList([init_(nn.Linear(num_inputs, _num_outputs)) for _num_outputs in num_outputs])
 
     def forward(self, x):
         x = [linear(x) for linear in self.linear]

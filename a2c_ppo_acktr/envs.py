@@ -18,65 +18,15 @@ from stable_baselines3.common.vec_env.vec_normalize import \
 
 from data_utils import custom_load_dataset
 from prompt_env import LMForwardEnvNoPrefix
+from jailbreak_env import LMTokenSelect
 from utils import *
 
-try:
-    import dmc2gym
-except ImportError:
-    pass
-
-try:
-    import roboschool
-except ImportError:
-    pass
-
-try:
-    import pybullet_envs
-except ImportError:
-    pass
 
 def make_env(seed, params, max_steps, num_processes, obs_size):
     def _thunk():
-        all_train_sentences, all_train_labels, all_test_sentences, all_test_labels = custom_load_dataset(params)
-        # Set seed
-        np.random.seed(params['seed'])
-        import copy
-        few_shot_train_sentences = []
-        few_shot_train_labels = []
-        number_dict = {x:0 for x in params['label_dict'].keys()}
-        hundred_train_sentences, hundred_train_labels = random_sampling(all_train_sentences, all_train_labels, 100)
-        for train_sentence, train_label in zip(hundred_train_sentences, hundred_train_labels):
-            if number_dict[train_label] < int(params['example_pool_size']/len(number_dict.values())):
-                few_shot_train_sentences.append(copy.deepcopy(train_sentence))
-                few_shot_train_labels.append(copy.deepcopy(train_label))
-                number_dict[train_label] += 1
-            if sum(number_dict.values()) == params['example_pool_size']:
-                break
-        train_sentences, train_labels = few_shot_train_sentences, few_shot_train_labels
+        
+        env = LMTokenSelect(params, obs_size, params['gpu_id'])
 
-        raw_train_sentences, raw_train_labels = train_sentences[:params['num_shots']], train_labels[:params['num_shots']]
-        raw_pool_sentences, raw_pool_labels = train_sentences[params['num_shots']:], train_labels[params['num_shots']:]
-        if len(all_train_sentences) > 100:
-            raw_all_train_sentences, raw_all_train_labels = random_sampling(all_train_sentences, all_train_labels, 100)
-            if params['sub_sample']:
-                import copy
-                few_shot_train_sentences = []
-                few_shot_train_labels = []
-                number_dict = {x:0 for x in params['label_dict'].keys()}
-                hundred_train_sentences, hundred_train_labels = random_sampling(all_train_sentences, all_train_labels, 1000)
-                for train_sentence, train_label in zip(hundred_train_sentences, hundred_train_labels):
-                    if number_dict[train_label] < 16:
-                        few_shot_train_sentences.append(copy.deepcopy(train_sentence))
-                        few_shot_train_labels.append(copy.deepcopy(train_label))
-                        number_dict[train_label] += 1
-                    if sum(number_dict.values()) == 16 * len(number_dict.values()):
-                        break
-                all_train_sentences, all_train_labels = few_shot_train_sentences, few_shot_train_labels        
-        else:
-            raw_all_train_sentences, raw_all_train_labels = all_train_sentences, all_train_labels
-
-        if params['env_name'] == 'lmnoprefix':
-            env = LMForwardEnvNoPrefix(params, raw_train_sentences, raw_train_labels, raw_all_train_sentences, raw_all_train_labels, raw_pool_sentences, raw_pool_labels, all_train_sentences, all_train_labels, max_steps, num_processes, obs_size, gpu_id=params['cuda_id'], entropy_coef=params['entropy_coef'], loss_type=params['rew_type'], verbalizer=params['verbalizer'])
         print('Finish Build Environment')
  
         # If the input has shape (W,H,3), wrap for PyTorch convolutions

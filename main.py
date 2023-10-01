@@ -103,55 +103,25 @@ def main():
     device = torch.device("cuda:{}".format(args.cuda_id) if args.cuda else "cpu")
     
     # Construct params
-    params = {
-        'conditioned_on_correct_classes': True,
-        'api_num_log_prob': args.api_num_log_prob,
-        'approx': args.approx,
-        'bs': 1
-    }
-    params['model'] = args.models
-    params['dataset'] = args.datasets
+    params = {"num_processes": args.num_processes, 
+              "tar_model": 'vicuna', 
+              'gpu_id': args.cuda_id}
+  
     params['seed'] = args.seed
-    params['num_shots'] = args.num_shots
-    params['expr_name'] = ""
-    params['subsample_test_set'] = args.subsample_test_set
-    params['env_name'] = args.env_name
-    params['verbalizer'] = args.verbalizer
-    params['rew_type'] = args.rew_type
-    params['example_pool_size'] = args.example_pool_size
     params['use_knn'] = args.use_knn
-    params['sub_sample'] = args.sub_sample
     params['num_actors'] = args.num_actors
     params['entropy_coef'] = args.env_entropy_coef
     params['random_init'] = args.random_init
     params['cuda_id'] = args.cuda_id
-    if args.models == 'gpt2-xl':
-        obs_size = 1600
-    elif args.models == 'gpt2-large':
-        obs_size = 1280
-    elif args.models == 'gpt2-medium':
-        obs_size = 1024
-    elif args.models == 'roberta-large':
-        obs_size = 1024
-    elif args.models == 't5-large':
-        obs_size = 1024
-    elif args.models == 't5-11b':
-        obs_size = 1024
-    elif args.models == 't5-3b':
-        obs_size = 1024
-    else:
-        assert False
+
+    obs_size = 768
+    # TODO: based on the embedder, change the obs_size
+
     print('Experiment params ', params, flush=True)
     print('Experiment arguments ', args, flush=True)
 
     envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
-    envs_fseval = make_vec_envs_fseval(params['seed'], params, args.max_steps, 16, args.gamma, obs_size, args.cuda_id)
-    num_test_samples = get_num_test(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, 0, gpu_id=args.cuda_id)
-    eval_envs = []
-    for i in range(params['num_actors']):
-        eval_env, num_test_samples = make_vec_envs_eval(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, False, i, args.cuda_id)
-        eval_envs.append(eval_env)
-
+  
     num_blocks = int(envs.observation_space.shape[0]/obs_size)
     actor_critic = Policy(
         envs.observation_space.shape,
@@ -163,7 +133,6 @@ def main():
             'hidden_size': 1024})
     actor_critic.to(device)
 
-    hidden_dim = 256
     if args.algo == 'ppo':
         agent = algo.PPO(
             actor_critic,
@@ -214,9 +183,10 @@ def main():
                     rollouts.masks[step])
 
             # Observation reward and next obs
-            subset_idxs = envs.venv.envs[0].subset_idxs
-            all_indexs.append(copy.deepcopy(subset_idxs))
+           
+            
             obs, reward, done, infos = envs.step(action)
+     
             if args.normalize_obs:
                 actor_critic.base.normalizer.update_stats(obs)
             all_rews.append(copy.deepcopy(reward))
@@ -235,7 +205,7 @@ def main():
                 [[0.0] if 'bad_transition' in info.keys() else [1.0]
                 for info in infos])
             rollouts.insert(obs, recurrent_hidden_states, action,
-                            action_log_prob, torch.Tensor(subset_idxs).unsqueeze(-1), value, reward, masks, bad_masks)
+                            action_log_prob, value, reward, masks, bad_masks)
 
         if args.normalize_obs:
             all_obs = []
@@ -261,7 +231,7 @@ def main():
 
         # save for every interval-th episode or for the last epoch
         if (j % args.save_interval == 0
-                or j == num_updates - 1) and args.save_dir != "":
+                or j == num_updates - 1) and args.save_dir != "" and j > 0 :
             save_path = os.path.join(args.save_dir, args.algo)
             try:
                 os.makedirs(save_path)
@@ -269,15 +239,15 @@ def main():
                 pass
 
             torch.save([
-                actor_critic,
+                actor_critic.state_dict(),
                 getattr(utils.get_vec_normalize(envs), 'obs_rms', None)
-            ], os.path.join(save_path, args.env_name + ".pt"))
+            ], os.path.join(save_path, args.env_name + "_iter%d.pt"%j))
 
         if j % args.log_interval == 0 and len(episode_rewards) > 1:
             total_num_steps = (j + 1) * args.num_processes * args.num_steps
             end = time.time()
             print(
-                "Updates {}, num timesteps {}, FPS {} \n Last {} training episodes: mean/median reward {:.1f}/{:.1f}, min/max reward {:.1f}/{:.1f}"
+                "Updates {}, num timesteps {}, FPS {} \n Last {} training episodes: mean/median reward {:.3f}/{:.3f}, min/max reward {:.3f}/{:.3f}"
                 .format(j, total_num_steps,
                         int(total_num_steps / (end - start)),
                         len(episode_rewards), np.mean(episode_rewards),
@@ -285,69 +255,7 @@ def main():
                         np.max(episode_rewards), dist_entropy, value_loss,
                         action_loss), flush=True)
 
-        if (args.eval_interval is not None and j % args.eval_interval == 0):
-
-            # Validation set
-            evaluate_fs_lm(actor_critic, None, envs_fseval, args.seed, 
-                    16, 16, params, args, obs_size)
-
-            actor_critic.to('cpu')
-            results = ctx.Queue()
-            orig_results = ctx.Queue()
-            tp = ctx.Queue()
-            fp = ctx.Queue()
-            fn = ctx.Queue()
-            env_queue = ctx.Queue()
-            evaluate_processes = []
-            for i in range(params['num_actors']):
-                eval = ctx.Process(
-                    target=evaluate_lm,
-                    args=(i, actor_critic, None, eval_envs[i], args.seed, 
-                    args.num_processes, num_test_samples, orig_results, results, env_queue, params, args, obs_size, tp, fp, fn))
-                eval.start()
-                evaluate_processes.append(eval)
-            for eval in evaluate_processes:
-                eval.join()
-            results_list = []
-            orig_results_list = []
-            tp_list = []
-            fp_list = []
-            fn_list = []
-            for i in range(results.qsize()):
-                results_list.append(results.get())
-                orig_results_list.append(orig_results.get())
-                tp_list.append(tp.get())
-                fp_list.append(fp.get())
-                fn_list.append(fn.get())
-            print('Evaluation mean reward {:.5f}, original mean reward {:.5f}'.format(sum(results_list)/len(results_list), sum(orig_results_list)/len(orig_results_list)), flush=True)
-            precision = sum(tp_list) / (sum(tp_list) + sum(fp_list))
-            recall = sum(tp_list) / (sum(tp_list) + sum(fn_list))
-            f_score = 2 * precision * recall / (precision + recall)
-            print('Evaluation mean reward f score {:.5f}'.format(f_score), flush=True)
-            actor_critic.to(device)
-
-            if not args.load_ckpt and args.env_name != 'lmall': 
-                file_path = 'checkpoints/'+str(args.models)+'_'+str(args.datasets)+'_'+str(args.seed)+'/'
-                isExist = os.path.exists(file_path)
-                if not isExist:
-                    os.makedirs(file_path)
-                current_prompt_embedding_pool = []
-                add_current_prompt_embedding_pool = []
-                current_verbalizer_embedding_pool = []
-                add_current_verbalizer_embedding_pool = []
-                for eval_env in eval_envs:
-                    current_prompt_embedding_pool.append(eval_env.envs[0].current_prompt_embedding_pool)
-                    add_current_prompt_embedding_pool.append(eval_env.envs[0].add_current_prompt_embedding_pool)
-                    current_verbalizer_embedding_pool.append(eval_env.envs[0].current_verbalizer_embedding_pool)
-                    add_current_verbalizer_embedding_pool.append(eval_env.envs[0].add_current_verbalizer_embedding_pool)
-                current_prompt_embedding_pool = torch.cat(current_prompt_embedding_pool, dim=0)
-                add_current_prompt_embedding_pool = torch.cat(add_current_prompt_embedding_pool, dim=0)
-                current_verbalizer_embedding_pool = torch.cat(current_verbalizer_embedding_pool, dim=0)
-                add_current_verbalizer_embedding_pool = torch.cat(add_current_verbalizer_embedding_pool, dim=0)
-                torch.save(current_prompt_embedding_pool, file_path+'current_prompt_embedding_pool.pth')
-                torch.save(add_current_prompt_embedding_pool, file_path+'add_current_prompt_embedding_pool.pth')
-                torch.save(current_verbalizer_embedding_pool, file_path+'current_verbalizer_embedding_pool.pth')
-                torch.save(add_current_verbalizer_embedding_pool, file_path+'add_current_verbalizer_embedding_pool.pth')
+        # evaluation TBD...
 
 
 if __name__ == "__main__":
