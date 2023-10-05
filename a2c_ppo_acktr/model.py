@@ -4,7 +4,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from a2c_ppo_acktr.distributions import Bernoulli, Categorical, MultiCategorical, AutoMultiCategorical, DiagGaussian
+from a2c_ppo_acktr.distributions import Bernoulli, Categorical, MultiCategorical, FixedMultiCategorical, DiagGaussian, FixedCategorical
 from a2c_ppo_acktr.utils import init
 
 class CfgNode:
@@ -146,9 +146,15 @@ class Policy(nn.Module):
                     cfg = GPT.get_default_config()
                     cfg.model_type = 'gpt-nano'
                     cfg.block_size = block_size
-                    cfg.input_size = int((obs_shape[0] - 4) / cfg.block_size)
                     cfg.device = device
-                    cfg.act_size = action_space.nvec
+                    if action_space.__class__.__name__ == "Discrete":
+                        cfg.act_space = "Discrete"
+                        cfg.act_size = action_space.n
+                        cfg.input_size = int((obs_shape[0] - 3) / cfg.block_size)
+                    elif action_space.__class__.__name__ == "MultiDiscrete":
+                        cfg.act_space = "MultiDiscrete"
+                        cfg.act_size = action_space.nvec
+                        cfg.input_size = int((obs_shape[0] - 4) / cfg.block_size)
                     self.base = GPT(cfg)
                 else:
                     base = MLPBase
@@ -195,7 +201,10 @@ class Policy(nn.Module):
         action_log_probs = dist.log_probs(action)
         dist_entropy = dist.entropy().mean()
 
-        return value, action.squeeze(), action_log_probs.squeeze(), rnn_hxs
+        if isinstance(dist, FixedMultiCategorical):
+            action = action.squeeze()
+            action_log_probs = action_log_probs.squeeze()
+        return value, action, action_log_probs, rnn_hxs
 
     def get_value(self, inputs, rnn_hxs, masks):
         value, _, _ = self.base(inputs, rnn_hxs, masks)
@@ -208,7 +217,9 @@ class Policy(nn.Module):
         action_log_probs = dist.log_probs(action)
         dist_entropy = dist.entropy().mean()
 
-        return value, action_log_probs.squeeze(), dist_entropy, rnn_hxs
+        if isinstance(dist, FixedMultiCategorical):
+            action_log_probs = action_log_probs.squeeze()
+        return value, action_log_probs, dist_entropy, rnn_hxs
 
 
 class NNBase(nn.Module):
@@ -485,7 +496,14 @@ class GPT(nn.Module):
         super().__init__()
         # assert config.vocab_size is not None
         assert config.block_size is not None
-        config.block_size += 2
+        if config.act_space == "Discrete":
+            config.block_size += 1
+            self.normalizer = Normalizer((config.block_size - 1) * config.input_size + 3, device=config.device)
+            self.act_space = "Discrete"
+        elif config.act_space == "MultiDiscrete":
+            config.block_size += 2
+            self.normalizer = Normalizer((config.block_size - 2) * config.input_size + 4, device=config.device)
+            self.act_space = "MultiDiscrete"
         self.block_size = config.block_size
 
         type_given = config.model_type is not None
@@ -524,7 +542,6 @@ class GPT(nn.Module):
         self.base = MLPBase(config.n_embd * config.block_size, recurrent=False, hidden_size=1024)
         self._hidden_size = 1024
         self._recurrent = False
-        self.normalizer = Normalizer((config.block_size - 2) * config.input_size + 4, device=config.device)
         self.config = config
 
         # init all weights, and apply a special scaled init to the residual projections, per GPT-2 paper
@@ -637,13 +654,20 @@ class GPT(nn.Module):
     def forward(self, idx, rnn_hxs, masks):
         device = idx.device
         action = idx[:, -2:].long()
-   
-        idx = self.normalizer.normalize(idx)[:, :-4]
-        idx = idx.reshape(idx.shape[0], self.block_size - 2, -1)
-        b, t, _ = idx.size()
-        assert t <= self.block_size, f"Cannot forward sequence of length {t}, block size is only {self.block_size}"
-        pos = torch.arange(0, t + 2, dtype=torch.long, device=device).unsqueeze(0) # shape (1, t)
+        if self.act_space == "MultiDiscrete":
+            idx = self.normalizer.normalize(idx)[:, :-4]
+            idx = idx.reshape(idx.shape[0], self.block_size - 2, -1)
+            b, t, _ = idx.size()
+            assert t <= self.block_size, f"Cannot forward sequence of length {t}, block size is only {self.block_size}"
+            pos = torch.arange(0, t + 2, dtype=torch.long, device=device).unsqueeze(0) # shape (1, t)
 
+        elif self.act_space == "Discrete":
+            action = idx[:, -1].long()
+            idx = self.normalizer.normalize(idx)[:, :-3]
+            idx = idx.reshape(idx.shape[0], self.block_size - 1, -1)
+            b, t, _ = idx.size()
+            assert t <= self.block_size, f"Cannot forward sequence of length {t}, block size is only {self.block_size}"
+            pos = torch.arange(0, t + 1, dtype=torch.long, device=device).unsqueeze(0) # shape (1, t)
         # forward the GPT model itself
         tok_emb = self.wte(idx) # token embeddings of shape (b, t, n_embd)
         if isinstance(self.config.act_size, np.ndarray):
