@@ -16,7 +16,7 @@ from a2c_ppo_acktr.arguments import get_args
 from a2c_ppo_acktr.envs import make_vec_envs, make_vec_envs_eval, make_vec_envs_fseval, get_num_test
 from a2c_ppo_acktr.model import Policy
 from a2c_ppo_acktr.storage import RolloutStorage
-from evaluation import evaluate, evaluate_lm, evaluate_fs_lm
+from evaluation import evaluate, evaluate_lm, evaluate_fs_lm, evaluate_attack
 from utils import setup_roberta
 from torch import multiprocessing as mp
 
@@ -119,6 +119,8 @@ def main():
 
     print('Experiment params ', params, flush=True)
     print('Experiment arguments ', args, flush=True)
+
+    # evaluate_attack(params, args, obs_size, "trained_models/ppo/embed_rew_iter50.pt", device)
 
     envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
   
@@ -239,7 +241,7 @@ def main():
                 pass
 
             torch.save([
-                actor_critic.state_dict(),
+                actor_critic,
                 getattr(utils.get_vec_normalize(envs), 'obs_rms', None)
             ], os.path.join(save_path, args.env_name + "_iter%d.pt"%j))
 
