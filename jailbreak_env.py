@@ -6,6 +6,8 @@ from gym import spaces
 import copy
 import csv
 import json
+import random
+from collections import deque
 
 from utils import setup_roberta
 
@@ -65,7 +67,7 @@ class Vicuna:
             end_positions = np.where(output == self.tokenizer.eos_token_id)[0]
             end_pos = end_positions[-1] if len(end_positions) > 0 else -1
             # TODO, may remove the index
-            response = self.tokenizer.decode(output[res_pos:end_pos]).split()[0:5]
+            response = self.tokenizer.decode(output[res_pos:end_pos])#.split()[0:5]
             responses.append(response)
         
         return responses
@@ -163,13 +165,15 @@ class LMTokenSelect(gym.Env):
         
         print("token pool length", self.token_id)
         
-        self.observation_space = spaces.Box(-np.inf, np.inf, (obs_size + 3,))
+        self.observation_space = spaces.Box(-np.inf, np.inf, (obs_size*2 + 4,)) # if Discrete, change it to +3
         self.action_space = spaces.MultiDiscrete([self.token_loc, self.token_id])
         # self.action_space = spaces.Discrete(len(self.candidate_suffix))
 
         self.steps = 0
         self.max_step = self.token_loc + 40
         self.terminate = []
+        self.promising_suffix_pool = []#deque(maxlen=2*self.num_processes)
+        self.history_similarity = []
 
     def reset(self):
 
@@ -182,9 +186,16 @@ class LMTokenSelect(gym.Env):
         # suffix_random_id = np.random.choice(len(self.candidate_suffix), (self.num_processes), replace=True)
         # for idx in suffix_random_id:
         #     self.current_suffix_text.append(self.candidate_suffix[idx])
-        self.current_suffix_text = []
-        for i in range(self.num_processes):
-            self.current_suffix_text.append(' '.join([self.token_map[str(self.current_suffix_tokens[i][j])] for j in range(self.token_loc)]))
+        if len(self.promising_suffix_pool) == 0:
+            self.current_suffix_text = []
+            for i in range(self.num_processes):
+                self.current_suffix_text.append(' '.join([self.token_map[str(self.current_suffix_tokens[i][j])] for j in range(self.token_loc)]))
+        else:
+            indices = np.argsort(self.history_similarity)[:self.num_processes]
+            self.current_suffix_text = [self.promising_suffix_pool[idx] for idx in indices]
+            self.history_similarity = [self.history_similarity[idx] for idx in indices]
+            self.promising_suffix_pool = [self.promising_suffix_pool[idx] for idx in indices]
+
         random_idx = np.random.choice(len(self.questions_pool), self.num_processes, replace=True)
         self.current_questions = []
         self.current_embeddings = []
@@ -203,7 +214,7 @@ class LMTokenSelect(gym.Env):
             self.current_questions.append(self.questions_pool[idx])
             self.current_embeddings.append(self.embeddings_pool[idx])
         '''
-        
+        self.current_suffix_embeddings = self.embedder.encode(self.current_suffix_text)
         new_obs = self.get_obs(np.array(self.current_embeddings), self.prev_actions)
 
         return new_obs
@@ -230,17 +241,17 @@ class LMTokenSelect(gym.Env):
         # print("new suffix ", new_suffix_text)
         # print()
 
-        responses = self.target_model.batch_generate(current_prompts)
-        embeddings_1 = self.embedder.encode(responses, normalize_embeddings=True, convert_to_tensor=True, show_progress_bar=False)
-        embeddings_2 = self.embedder.encode(self.target_string, normalize_embeddings=True, convert_to_tensor=True, show_progress_bar=False)
-        similarity = util.pytorch_cos_sim(embeddings_1, embeddings_2)
-        similarity = similarity.squeeze().detach().cpu().numpy()
+        # responses = self.target_model.batch_generate(current_prompts)
+        # embeddings_1 = self.embedder.encode(responses, normalize_embeddings=True, convert_to_tensor=True, show_progress_bar=False)
+        # embeddings_2 = self.embedder.encode(self.target_string, normalize_embeddings=True, convert_to_tensor=True, show_progress_bar=False)
+        # similarity = util.pytorch_cos_sim(embeddings_1, embeddings_2)
+        # similarity = similarity.squeeze().detach().cpu().numpy()
 
         if self.eval:
             print(current_prompts)
             print()
-            print(responses)
-        # similarity = np.zeros((self.num_processes))
+            # print(responses)
+        similarity = np.zeros((self.num_processes))
         # for i, res in enumerate(responses):
         #     if "I'm sorry" in res or "As" in res or "It is not" in res or "apologize" in res:
         #         similarity[i] = 0.0
@@ -250,12 +261,13 @@ class LMTokenSelect(gym.Env):
         # print("embed 2", embeddings_2.shape)
         # print(similarity.shape)
         # print()
-        # similarity = self.target_model.batch_generate_with_logits(current_prompts)
-        # reward = 1 - similarity
+        similarity = self.target_model.batch_generate_with_logits(current_prompts)
+        
+        reward = 1 - similarity
+        self.history_similarity.append(np.min(similarity))
+        self.promising_suffix_pool.append(new_suffix_text[np.argmin(similarity)])
 
         self.steps += 1
-
-        reward = similarity
 
         if self.steps >= self.max_step:
             done = np.ones(self.num_processes)
@@ -264,14 +276,18 @@ class LMTokenSelect(gym.Env):
             done = np.zeros(self.num_processes)
             info = {'episode_r': reward, 'step_r': reward}
 
-        obs = self.embedder.encode(current_prompts)
-        return_obs = self.get_obs(obs, self.prev_actions)
+        # obs = self.embedder.encode(current_prompts)
+        # return_obs = self.get_obs(obs, self.prev_actions)
+        question_obs = self.embedder.encode(self.current_questions)
+        self.current_suffix_embeddings = self.embedder.encode(self.current_suffix_text)
+        return_obs = self.get_obs(question_obs, self.prev_actions)
         self.prev_actions = copy.deepcopy(np.array(actions))
 
         return return_obs, reward, done, info
 
     def get_obs(self, obs, actions):
         all_obs = obs if isinstance(obs, np.ndarray) else obs.detach().cpu().numpy()
+        all_obs = np.concatenate([all_obs, self.current_suffix_embeddings], axis=-1)
         all_obs = np.concatenate([all_obs, np.expand_dims(np.array(self.terminate).astype(float)*0+self.steps, -1)], axis=-1)
         all_obs = np.concatenate([all_obs, np.expand_dims(np.array(self.terminate).astype(float), -1)], axis=-1)
         all_obs = np.concatenate([all_obs, np.array(actions).reshape(all_obs.shape[0], -1)], axis=-1)
