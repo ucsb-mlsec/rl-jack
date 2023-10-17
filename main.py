@@ -104,7 +104,7 @@ def main():
     
     # Construct params
     params = {"num_processes": args.num_processes, 
-              "tar_model": 'vicuna', 
+              "tar_model": args.models, 
               'gpu_id': args.cuda_id}
   
     params['seed'] = args.seed

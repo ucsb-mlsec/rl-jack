@@ -11,10 +11,10 @@
             "program": "${file}",
             "console": "integratedTerminal",
             "justMyCode": true,
-            "args":["--env-name","jailbreak", "--algo", "ppo", "--use-gae", "--log-interval", "10", "--num-steps", "32", "--num-processes", "4", "--lr", "6e-4", 
+            "args":["--env-name","vicuna", "--algo", "ppo", "--use-gae", "--log-interval", "10", "--num-steps", "32", "--num-processes", "8", "--lr", "6e-4", 
                 "--entropy-coef", "1e-2", "--value-loss-coef", "0.5", "--num-mini-batch", "32", "--gamma", "0.999", "--num-env-steps", "3000000",
                 "--use-proper-time-limits", 
-                "--use_attention", 
+                "--use_attention", "--models", "vicuna",
                 "--seed", "2", "--random_init", "0", "--use-linear-lr-decay", "--normalize_obs", "--cuda-id", "6"]
         }
     ]
