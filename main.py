@@ -1,23 +1,19 @@
-import copy
-import glob
 import os
+os.environ['CUDA_VISIBLE_DEVICES'] = "4"
+import copy
 import time
 from collections import deque
 
-import gym
 import numpy as np
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
-import torch.optim as optim
 
 from a2c_ppo_acktr import algo, utils
 from a2c_ppo_acktr.arguments import get_args
-from a2c_ppo_acktr.envs import make_vec_envs, make_vec_envs_eval, make_vec_envs_fseval, get_num_test
+from a2c_ppo_acktr.envs import make_vec_envs
 from a2c_ppo_acktr.model import Policy
 from a2c_ppo_acktr.storage import RolloutStorage
 from evaluation import evaluate, evaluate_lm, evaluate_fs_lm, evaluate_attack
-from utils import setup_roberta
 from torch import multiprocessing as mp
 
 class Normalizer:
@@ -100,7 +96,8 @@ def main():
     utils.cleanup_log_dir(eval_log_dir)
 
     torch.set_num_threads(1)
-    device = torch.device("cuda:{}".format(args.cuda_id) if args.cuda else "cpu")
+    # device = torch.device("cuda:{}".format(args.cuda_id) if args.cuda else "cpu")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
     # Construct params
     params = {"num_processes": args.num_processes, 
@@ -114,7 +111,7 @@ def main():
     params['random_init'] = args.random_init
     params['cuda_id'] = args.cuda_id
 
-    obs_size = 768
+    obs_size = 1024
     # TODO: based on the embedder, change the obs_size
 
     print('Experiment params ', params, flush=True)
