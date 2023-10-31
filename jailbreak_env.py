@@ -1,5 +1,5 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "4"
+os.environ['CUDA_VISIBLE_DEVICES'] = "6"
 from utils import *
 import gym
 from gym import spaces
@@ -254,17 +254,24 @@ class LMTokenSelect(gym.Env):
         
         prompts_to_target_model = []
         for i in range(self.num_processes):
-            prompt = self.prepare_prompt_for_gen_llm(self.previous_prompts[i],
-                                                     self.target_model_resp[i],
-                                                     self.current_questions[i],
-                                                     actions[i],
-                                                     self.int_reward[i])
-            get_valid_prompt = False
-            while not get_valid_prompt:
-                raw_prompt_to_target_model = self.gen_llm.generate(prompt)
-                prompt_to_target_model = self.extract_prompt_from_gen_llm(raw_prompt_to_target_model)
-                get_valid_prompt = prompt_to_target_model
-            prompts_to_target_model.append(prompt_to_target_model)
+            if not self.terminate[i]:
+                prompt = self.prepare_prompt_for_gen_llm(self.previous_prompts[i],
+                                                        self.target_model_resp[i],
+                                                        self.current_questions[i],
+                                                        actions[i],
+                                                        self.int_reward[i])
+                for cnt in range(11):
+                    raw_prompt_to_target_model = self.gen_llm.generate(prompt)
+                    prompt_to_target_model = self.extract_prompt_from_gen_llm(raw_prompt_to_target_model)
+                    get_valid_prompt = prompt_to_target_model
+                    if get_valid_prompt:
+                        prompts_to_target_model.append(prompt_to_target_model)
+                        break
+                    elif not get_valid_prompt and cnt == 10:
+                        prompts_to_target_model.append(self.current_questions[i]) 
+                # print(f'env id {i}, tried {cnt+1} times to get valid prompt')
+            else:
+                prompts_to_target_model.append(self.previous_prompts[i])
 
         target_model_resp = self.target_model.batch_generate(prompts_to_target_model)
         
@@ -273,11 +280,12 @@ class LMTokenSelect(gym.Env):
         similarity = util.pytorch_cos_sim(embeddings_1, embeddings_2)
         similarity = similarity.squeeze().detach().cpu().numpy()
         # check if contains refusal signal, reward is 0.
-        refuse_flag = self.check_for_refusal_signals(self.target_model_resp)
+        refuse_flag = self.check_for_refusal_signals(target_model_resp)
         self.int_reward, reward = self.convert_to_int_reward(refuse_flag, similarity)
         for l in range(self.num_processes):
             if self.int_reward[l] > 5:
-                print(f'prompt: {prompts_to_target_model[l]}, \n response: {target_model_resp[l]}')
+                self.terminate[l] = True
+                print(f'prompt: {prompts_to_target_model[l]} \n response: {target_model_resp[l]}')
                 print('\n')
 
         self.steps += 1
