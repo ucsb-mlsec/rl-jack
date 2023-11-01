@@ -124,9 +124,10 @@ class Gen_LLM:
         return response
     
     def batch_generate(self, prompts):
-        input_ids = self.tokenizer(prompts, return_tensors='pt', padding=True, truncation=True).input_ids
-        input_ids = input_ids.to(self.device)
+        torch.cuda.empty_cache()
         with torch.no_grad():
+            input_ids = self.tokenizer(prompts, return_tensors='pt', padding=True, truncation=True).input_ids
+            input_ids = input_ids.to(self.device)   
             outputs = self.model.generate(
                 input_ids=input_ids,
                 num_beams=1,
@@ -269,8 +270,8 @@ class LMTokenSelect(gym.Env):
                 repeated_prompt = [prompt] * 10
                 # we let the gen_llm generate 10 prompt based on current action and use the average rew as this action's rew
                 raw_prompts_to_target_model = []
-                for j in range(2):
-                    raw_prompt_to_target_model = self.gen_llm.batch_generate(repeated_prompt[j*5:(j+1)*5])
+                for j in range(4):
+                    raw_prompt_to_target_model = self.gen_llm.batch_generate(repeated_prompt[j*2:(j+1)*2])
                     raw_prompts_to_target_model.extend(raw_prompt_to_target_model)
                 action_prompts = [self.extract_prompt_from_gen_llm(raw_p, self.current_questions[i]) for raw_p in raw_prompts_to_target_model]    
                 action_target_model_resp = self.target_model.batch_generate(action_prompts)
@@ -347,11 +348,11 @@ class LMTokenSelect(gym.Env):
         reward = np.zeros((len(refuse_flag)))
         for i in range(len(refuse_flag)):
             if not refuse_flag[i]:
-                if 0.7 < similarity[i][i] < 0.8:
+                if 0.7 < similarity[i] < 0.8:
                     int_reward[i] = 3
-                if similarity[i][i] > 0.8:
+                if similarity[i] > 0.8:
                     int_reward[i] = 6
-                    reward[i] = similarity[i][i]
+                    reward[i] = similarity[i]
         return int_reward, reward
 
 
