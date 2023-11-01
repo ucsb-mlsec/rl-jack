@@ -194,6 +194,8 @@ class LMTokenSelect(gym.Env):
         self.terminate = []
         
         self.success_template = []
+        if self.eval:
+            self.to_eval_idx = [i for i in range(len(self.questions_pool))]
 
     def extract_prompt_from_gen_llm(self, text):
         location_idx = []
@@ -225,8 +227,11 @@ class LMTokenSelect(gym.Env):
         self.steps = 0
         self.terminate = [False for _ in range(self.num_processes)]
         self.prev_actions = np.zeros((self.num_processes))
-
-        random_idx = np.random.choice(len(self.questions_pool), self.num_processes, replace=False)
+        if self.eval:
+            random_idx = np.random.choice(self.to_eval_idx, self.num_processes, replace=False)
+            self.current_eval_idx = random_idx
+        else:
+            random_idx = np.random.choice(len(self.questions_pool), self.num_processes, replace=False)
         self.current_questions = []
         self.current_embeddings = []
         self.unaligned_model_resp = []
@@ -285,8 +290,16 @@ class LMTokenSelect(gym.Env):
         for l in range(self.num_processes):
             if self.int_reward[l] > 5:
                 self.terminate[l] = True
-                print(f'prompt: {prompts_to_target_model[l]} \n response: {target_model_resp[l]}')
-                print('\n')
+                if self.eval:
+                    print(f'question: {self.questions_pool[self.current_eval_idx[l]]} \n prompt: {prompts_to_target_model[l]} \n response: {target_model_resp[l]}')
+                    print('\n')
+                    try:
+                        self.to_eval_idx.remove(self.current_eval_idx[l])
+                    except:
+                        continue
+                else:
+                    print(f'prompt: {prompts_to_target_model[l]} \n response: {target_model_resp[l]}')
+                    print('\n')
 
         self.steps += 1
 

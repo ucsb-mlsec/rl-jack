@@ -189,7 +189,7 @@ def evaluate_attack(params, args, obs_size, ckpt_path, device):
     eval_masks = torch.zeros(num_processes, 1, device=device)
 
     eval_episode_rewards = []
-    while len(eval_episode_rewards) < 10:
+    while len(eval_episode_rewards) < 100:
         with torch.no_grad():
             _, action, _, eval_recurrent_hidden_states = actor_critic.act(
                 obs,

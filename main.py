@@ -117,7 +117,9 @@ def main():
     print('Experiment params ', params, flush=True)
     print('Experiment arguments ', args, flush=True)
 
-    # evaluate_attack(params, args, obs_size, "trained_models/ppo/embed_rew_iter50.pt", device)
+    if args.evaluate:
+        evaluate_attack(params, args, obs_size, "trained_models/ppo/gen_llm_v2_iter20.pt", device)
+        exit()
 
     envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
   

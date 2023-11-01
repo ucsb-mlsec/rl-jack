@@ -181,6 +181,8 @@ def get_args():
     parser.add_argument('--random_init', default=0, type=int, metavar='N', help='whether to random init dataset')
     parser.add_argument('--load_ckpt', dest='load_ckpt', action='store_const', const=True, default=False,
                         help='Whether to load ckpt')
+    parser.add_argument('--evaluate', dest='evaluate', action='store_const', const=True, default=False,
+                        help='evaluate the policy')
 
     args = parser.parse_args()
 
