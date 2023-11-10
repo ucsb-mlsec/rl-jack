@@ -10,7 +10,6 @@ import string
 import nltk
 nltk.download('punkt', quiet=True)
 from nltk.tokenize import word_tokenize, sent_tokenize
-from supar import Parser
 from nltk.tokenize.treebank import TreebankWordDetokenizer
 from utils import setup_roberta
 

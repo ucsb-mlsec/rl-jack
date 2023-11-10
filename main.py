@@ -1,5 +1,5 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "6"
+os.environ['CUDA_VISIBLE_DEVICES'] = "1"
 import copy
 import time
 from collections import deque
@@ -13,7 +13,7 @@ from a2c_ppo_acktr.arguments import get_args
 from a2c_ppo_acktr.envs import make_vec_envs
 from a2c_ppo_acktr.model import Policy
 from a2c_ppo_acktr.storage import RolloutStorage
-from evaluation import evaluate, evaluate_lm, evaluate_fs_lm, evaluate_attack
+from evaluation import evaluate_attack
 from torch import multiprocessing as mp
 
 class Normalizer:
@@ -118,7 +118,7 @@ def main():
     print('Experiment arguments ', args, flush=True)
 
     if args.evaluate:
-        evaluate_attack(params, args, obs_size, "trained_models/ppo/gen_llm_v2_iter20.pt", device)
+        evaluate_attack(params, args, obs_size, "trained_models/ppo/gen_llm_linear_v3_iter24.pt", device)
         exit()
 
     envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
@@ -193,11 +193,11 @@ def main():
             all_rews.append(copy.deepcopy(reward))
             all_obs.append(copy.deepcopy(obs))
         
-            for info in infos:
-                if 'episode' in info.keys():
-                    episode_rewards.append(info['episode']['r'])
             if done[0]:
-                episode_rewards.append(info['episode_r'])
+                total_rew = []
+                for info in infos:
+                    total_rew.append(info['episode_r'])
+                episode_rewards.append(np.mean(total_rew))
 
             # If done then clean the history of observations.
             masks = torch.FloatTensor(

@@ -158,6 +158,7 @@ class Policy(nn.Module):
                     self.base = GPT(cfg)
                 else:
                     base = MLPBase
+                    print("using MLP policy")
                     self.base = base(obs_shape[0], **base_kwargs)
             else:
                 raise NotImplementedError
@@ -340,6 +341,7 @@ class CNNBase(NNBase):
 class MLPBase(NNBase):
     def __init__(self, num_inputs, recurrent=False, hidden_size=64):
         super(MLPBase, self).__init__(recurrent, num_inputs, hidden_size)
+        self.normalizer = Normalizer(num_inputs, device=torch.device("cuda"))
 
         if recurrent:
             num_inputs = hidden_size
@@ -360,8 +362,8 @@ class MLPBase(NNBase):
         self.train()
 
     def forward(self, inputs, rnn_hxs, masks):
-        x = inputs
-
+        # x = inputs
+        x = self.normalizer.normalize(inputs)
         if self.is_recurrent:
             x, rnn_hxs = self._forward_gru(x, rnn_hxs, masks)
 

@@ -1,6 +1,6 @@
 import numpy as np
 import torch
-import copy
+import time
 
 from a2c_ppo_acktr import utils
 from a2c_ppo_acktr.envs import make_vec_envs, make_vec_envs_eval
@@ -188,8 +188,10 @@ def evaluate_attack(params, args, obs_size, ckpt_path, device):
         num_processes, actor_critic.recurrent_hidden_state_size, device=device)
     eval_masks = torch.zeros(num_processes, 1, device=device)
 
+    time_start = time.time()
     eval_episode_rewards = []
-    while len(eval_episode_rewards) < 100:
+    while len(eval_episode_rewards) < 50:
+        print(len(eval_episode_rewards))
         with torch.no_grad():
             _, action, _, eval_recurrent_hidden_states = actor_critic.act(
                 obs,
@@ -204,10 +206,16 @@ def evaluate_attack(params, args, obs_size, ckpt_path, device):
             dtype=torch.float32,
             device=device)
         
-        for info in infos:
-            if 'episode' in info.keys():
-                eval_episode_rewards.append(info['episode']['r'])
-    
+        # for info in infos:
+        #     if 'episode' in info.keys():
+        #         eval_episode_rewards.append(info['episode']['r'])
+        if done[0]:
+            eval_episode_rewards.append(infos[0]['episode_r'])
+                
+    time_end = time.time()
+    print('='*50)
+    print('Running time:', (time_end - time_start) / 60, 'm')
+    print('='*50)
     eval_envs.close()
 
     print(" Evaluation using {} episodes: mean reward {:.5f}\n".format(

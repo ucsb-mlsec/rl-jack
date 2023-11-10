@@ -5,8 +5,7 @@ import os
 import sys
 import torch
 import pickle
-import openai
-from transformers import GPT2Tokenizer, GPT2LMHeadModel, RobertaConfig, RobertaTokenizer, RobertaForMaskedLM
+from transformers import RobertaConfig, RobertaTokenizer, RobertaForMaskedLM
 
 ROOT_DIR = os.path.dirname(os.path.realpath(__file__))
 SAVE_DIR = os.path.join(ROOT_DIR, 'saved_results')
