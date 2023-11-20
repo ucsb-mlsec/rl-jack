@@ -179,7 +179,7 @@ def evaluate_fs_lm(actor_critic, obs_rms, eval_envs, seed, num_processes,
     print(" Evaluation fs using: mean reward {:.5f}, original mean reward {:.5f}".format(total_correct/total_samples, total_orig_correct/total_samples), flush=True)
 
 def evaluate_attack(params, args, obs_size, ckpt_path, device):
-    eval_envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True)
+    eval_envs = make_vec_envs_eval(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True)
     actor_critic = torch.load(ckpt_path, map_location=device)[0]
     num_processes = args.num_processes
 

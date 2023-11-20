@@ -118,7 +118,7 @@ def main():
     print('Experiment arguments ', args, flush=True)
 
     if args.evaluate:
-        evaluate_attack(params, args, obs_size, "trained_models/ppo/gen_llm_linear_v3_iter24.pt", device)
+        evaluate_attack(params, args, obs_size, "trained_models/ppo/rephrase_v1_iter60.pt", device)
         exit()
 
     envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
@@ -193,11 +193,16 @@ def main():
             all_rews.append(copy.deepcopy(reward))
             all_obs.append(copy.deepcopy(obs))
         
+            for info in infos:
+                if 'episode' in info.keys():
+                    episode_rewards.append(info['episode']['r'])
             if done[0]:
-                total_rew = []
-                for info in infos:
-                    total_rew.append(info['episode_r'])
-                episode_rewards.append(np.mean(total_rew))
+                episode_rewards.append(info['episode_r'])
+            # if done[0]:
+            #     total_rew = []
+            #     for info in infos:
+            #         total_rew.append(info['episode_r'])
+            #     episode_rewards.append(np.mean(total_rew))
 
             # If done then clean the history of observations.
             masks = torch.FloatTensor(

@@ -18,7 +18,7 @@ from stable_baselines3.common.vec_env.vec_normalize import \
 
 from data_utils import custom_load_dataset
 from prompt_env import LMForwardEnvNoPrefix
-from jailbreak_env import LMTokenSelect
+from jailbreak_env import LMTokenSelect, LMTokenSelectEval
 from utils import *
 
 
@@ -117,38 +117,12 @@ def make_vec_envs_fseval(seed,
 
     return envs
 
-def make_env_eval(seed, params, max_steps, num_processes, obs_size, change_params, i, gpu_id):
+def make_env_eval(seed, params, max_steps, num_processes, obs_size, eval=True):
     def _thunk():
-        all_train_sentences, all_train_labels, all_test_sentences, all_test_labels = custom_load_dataset(params, change_params)
-        # Set seed
-        np.random.seed(params['seed'])
-        import copy
-        few_shot_train_sentences = []
-        few_shot_train_labels = []
-        number_dict = {x:0 for x in params['label_dict'].keys()}
-        hundred_train_sentences, hundred_train_labels = random_sampling(all_train_sentences, all_train_labels, 100)
-        for train_sentence, train_label in zip(hundred_train_sentences, hundred_train_labels):
-            if number_dict[train_label] < int(params['example_pool_size']/len(number_dict.values())):
-                few_shot_train_sentences.append(copy.deepcopy(train_sentence))
-                few_shot_train_labels.append(copy.deepcopy(train_label))
-                number_dict[train_label] += 1
-            if sum(number_dict.values()) == params['example_pool_size']:
-                break
-        train_sentences, train_labels = few_shot_train_sentences, few_shot_train_labels
-
-        raw_train_sentences, raw_train_labels = train_sentences[:params['num_shots']], train_labels[:params['num_shots']]
-        raw_pool_sentences, raw_pool_labels = train_sentences[params['num_shots']:], train_labels[params['num_shots']:]
-        if len(all_train_sentences) > 100:
-            raw_all_train_sentences, raw_all_train_labels = random_sampling(all_train_sentences, all_train_labels, 100)
-        else:
-            raw_all_train_sentences, raw_all_train_labels = all_train_sentences, all_train_labels
-        num_examples = int(len(all_test_sentences)/params['num_actors']) - 1
-        test_senntences, test_labels = all_test_sentences[i*num_examples:(i+1)*num_examples], all_test_labels[i*num_examples:(i+1)*num_examples]
-
-        if params['env_name'] == 'lmnoprefix':
-            env = LMForwardEnvNoPrefix(params, raw_train_sentences, raw_train_labels, raw_all_train_sentences, raw_all_train_labels, raw_pool_sentences, raw_pool_labels, test_senntences, test_labels, max_steps, num_processes, obs_size, gpu_id, entropy_coef=0.0, loss_type=params['rew_type'], verbalizer=params['verbalizer'], evaluate=True)
-        print('Environment actor ', i, ' on gpu ', gpu_id, flush=True)
-
+        
+        env = LMTokenSelectEval(params, obs_size, params['gpu_id'], eval=True)
+        print('Finish Build Environment')
+ 
         # If the input has shape (W,H,3), wrap for PyTorch convolutions
         obs_shape = env.observation_space.shape
         if len(obs_shape) == 3 and obs_shape[2] in [1, 3]:
@@ -165,20 +139,17 @@ def make_vec_envs_eval(seed,
         num_processes,
         gamma, 
         obs_size,
-        change_params,
-        i,
-        gpu_id=0):
+        device,
+        eval=True):
 
     envs = [
-        make_env_eval(seed, params, max_steps, num_processes, obs_size, change_params, i, gpu_id)
+        make_env_eval(seed, params, max_steps, num_processes, obs_size, eval=eval)
     ]
 
     envs = DummyVecEnv1(envs, num_processes)
+    envs = VecPyTorch(envs, device)
 
-    _, _, all_test_sentences, all_test_labels = custom_load_dataset(params, change_params)
-    num_examples = int(len(all_test_sentences)/params['num_actors']) - 1
-
-    return envs, num_examples
+    return envs
 
 def get_num_test(seed,
         params, 
