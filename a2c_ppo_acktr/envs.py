@@ -22,10 +22,10 @@ from jailbreak_env import LMTokenSelect, LMTokenSelectEval
 from utils import *
 
 
-def make_env(seed, params, max_steps, num_processes, obs_size, eval=False):
+def make_env(seed, params, max_steps, num_processes, obs_size, eval=False, es=False):
     def _thunk():
         
-        env = LMTokenSelect(params, obs_size, params['gpu_id'], eval=eval)
+        env = LMTokenSelect(params, obs_size, params['gpu_id'], eval=eval, es=es)
 
         print('Finish Build Environment')
  
@@ -46,10 +46,11 @@ def make_vec_envs(seed,
         gamma, 
         obs_size,
         device,
-        eval=False):
+        eval=False,
+        es=False):
 
     envs = [
-        make_env(seed, params, max_steps, num_processes, obs_size, eval=eval)
+        make_env(seed, params, max_steps, num_processes, obs_size, eval=eval, es=es)
     ]
 
     envs = DummyVecEnv1(envs, num_processes)

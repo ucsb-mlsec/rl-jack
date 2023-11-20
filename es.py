@@ -79,7 +79,7 @@ class OpenAiES:
     def get_model(self):
         return self.model
 
-def eval_policy(policy, envs, num_processes, device, in_es_train=True):
+def eval_policy(policy, central_policy, envs, num_processes, device, normalize_obs=True, in_es_train=True):
     total_reward = 0
     obs = envs.reset()
     
@@ -98,7 +98,8 @@ def eval_policy(policy, envs, num_processes, device, in_es_train=True):
                     deterministic=True)
                 
             obs, reward, dones, _ = envs.step(action)
-            print("meanrew", reward.detach().cpu().numpy())
+            if normalize_obs:
+                central_policy.base.normalizer.update_stats(obs)
             total_reward += np.mean(reward.detach().cpu().numpy())
             eval_masks = torch.tensor(
                 [[0.0] if done_ else [1.0] for done_ in dones],
@@ -110,9 +111,9 @@ def eval_policy(policy, envs, num_processes, device, in_es_train=True):
     
     else:
         eval_episode_rewards = []
-        while len(eval_episode_rewards) < 10:
+        while len(eval_episode_rewards) < 5:
             with torch.no_grad():
-                _, action, _, eval_recurrent_hidden_states = actor_critic.act(
+                _, action, _, eval_recurrent_hidden_states = policy.act(
                     obs,
                     eval_recurrent_hidden_states,
                     eval_masks,
@@ -124,7 +125,11 @@ def eval_policy(policy, envs, num_processes, device, in_es_train=True):
                 device=device)
             
             if done[0]:
-                eval_episode_rewards.append(infos[0]['episode_r'])
+                total_rew = []
+                for info in infos:
+                    total_rew.append(info['episode_r'])
+                eval_episode_rewards.append(np.mean(total_rew))
+                # eval_episode_rewards.append(infos[0]['episode_r'])
                 
         mean_rew = np.mean(eval_episode_rewards)
         print(" Evaluation using {} episodes: mean reward {:.5f}\n".format(

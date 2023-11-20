@@ -1,23 +1,19 @@
 # initialize env, policy.. same with main.py
 import os
 os.environ['CUDA_VISIBLE_DEVICES'] = "1"
-import copy
 import time
-from collections import deque
 
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.optim as optim
 from torch import multiprocessing as mp
 
-from a2c_ppo_acktr import algo, utils
+from a2c_ppo_acktr import  utils
 from a2c_ppo_acktr.arguments import get_args
-from a2c_ppo_acktr.envs import make_vec_envs, make_vec_envs_eval
+from a2c_ppo_acktr.envs import make_vec_envs
 from a2c_ppo_acktr.model import Policy
-from a2c_ppo_acktr.storage import RolloutStorage
 from evaluation import evaluate_attack
-from es import OpenAiES, eval_policy_delayed, eval_policy
+from es import OpenAiES, eval_policy
 
 from joblib import Parallel
 
@@ -36,7 +32,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
     # Construct params
-    params = {"num_processes": args.num_processes, 
+    params = {"num_processes": args.num_processes*2, 
               "tar_model": args.models, 
               'gpu_id': args.cuda_id}
   
@@ -57,7 +53,7 @@ def main():
         evaluate_attack(params, args, obs_size, "trained_models/ppo/rephrase_v1_iter60.pt", device)
         exit()
 
-    envs = make_vec_envs_eval(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True)
+    envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True, es=True)
   
     num_blocks = int(envs.observation_space.shape[0]/obs_size)
     actor_critic = Policy(
@@ -77,38 +73,60 @@ def main():
         noise_std=0.1,
         optimizer=optimizer)
     
-
     num_updates = int(
         args.num_env_steps) // args.num_steps // args.num_processes
     cur_best_ep_reward = 0.0
  
     for i in range(num_updates):
-        
+        time_start = time.time()
         if args.use_linear_lr_decay:
             # decrease learning rate linearly
             utils.update_linear_schedule(
                 optimizer, i, num_updates, args.lr)
         
-        population = evo_strategy.generate_population()
+        population = evo_strategy.generate_population(npop=5)
         
         rewards = []
-        for new_policy in population:
+        for idx, new_policy in enumerate(population):
             batch_rew = []
-            for _ in range(args.num_processes):
-                total_rew = eval_policy(new_policy, envs, args.num_processes, device)
+            print("evaluate perturbed policy {}".format(idx))
+            for _ in range(args.num_processes//2):
+                eval_time_start = time.time()
+                total_rew = eval_policy(new_policy, evo_strategy.model, envs, args.num_processes, device)
+                eval_time_end = time.time()
+                print('='*30)
+                print('One Policy Evaluation Running time:', (eval_time_end - eval_time_start) / 60, 'm')
+                print('='*30)
                 batch_rew.append(total_rew)
             rewards.append(np.mean(batch_rew))
         # rewards_jobs = (eval_policy_delayed(new_policy, envs, args.num_processes, device) for new_policy in population)
         # rewards = np.array(Parallel(n_jobs=args.num_processes)(rewards_jobs))
-        
+        rewards = np.array(rewards)
         evo_strategy.update_population(rewards)
         
-        if i % args.log_interval == 0:
+        time_end = time.time()
+        print('='*50)
+        print('One Epoch Running time:', (time_end - time_start) / 60, 'm')
+        print('='*50)
+        
+        if (i % args.save_interval == 0) and args.save_dir != "" and i > 0 :
+            save_path = os.path.join(args.save_dir, 'es')
+            try:
+                os.makedirs(save_path)
+            except OSError:
+                pass
+
+            torch.save([
+                evo_strategy.get_model(),
+                getattr(utils.get_vec_normalize(envs), 'obs_rms', None)
+            ], os.path.join(save_path, args.env_name + "_iter%d.pt"%i))
+        
+        if i % args.log_interval == 0 and i > 0 :
             current_policy = evo_strategy.get_model()
             ep_reward = eval_policy(current_policy, envs, args.num_processes, device, in_es_train=False)
             if ep_reward > cur_best_ep_reward:
-        
-                save_path = os.path.join(args.save_dir, args.algo)
+                print("Updates {}, new max mean reward {}".format(i, ep_reward))
+                save_path = os.path.join(args.save_dir, 'es')
                 try:
                     os.makedirs(save_path)
                 except OSError:
