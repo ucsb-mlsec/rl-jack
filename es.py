@@ -1,5 +1,5 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "0"
+os.environ['CUDA_VISIBLE_DEVICES'] = "1"
 import numpy as np
 import torch
 import torch.optim as optim
@@ -79,7 +79,45 @@ class OpenAiES:
     def get_model(self):
         return self.model
 
-def eval_policy(policy, central_policy, envs, num_processes, device, normalize_obs=True, in_es_train=True):
+class RolloutStorageES(object):
+    def __init__(self, num_steps, num_processes):
+        self.value_preds = torch.zeros(num_steps + 1, num_processes, 1)
+        self.rewards = torch.zeros(num_steps, num_processes, 1)
+        self.returns = torch.zeros(num_steps + 1, num_processes, 1)
+        self.masks = torch.ones(num_steps + 1, num_processes, 1)
+        self.bad_masks = torch.ones(num_steps + 1, num_processes, 1)
+        self.step = 0
+        
+    def insert(self, value_preds, rewards, masks, bad_masks):
+        self.value_preds[self.step].copy_(value_preds)
+        self.rewards[self.step].copy_(rewards)
+        self.masks[self.step + 1].copy_(masks)
+        self.bad_masks[self.step + 1].copy_(bad_masks)
+        self.step += 1
+        
+    def to(self, device):
+        self.rewards = self.rewards.to(device)
+        self.value_preds = self.value_preds.to(device)
+        self.returns = self.returns.to(device)
+        self.masks = self.masks.to(device)
+        self.bad_masks = self.bad_masks.to(device)
+
+    def compute_returns(self,
+                        next_value,
+                        gamma,
+                        gae_lambda):
+        self.value_preds[-1] = next_value
+        gae = 0
+        for step in reversed(range(self.rewards.size(0))):
+            delta = self.rewards[step] + gamma * self.value_preds[
+                step + 1] * self.masks[step +
+                                        1] - self.value_preds[step]
+            gae = delta + gamma * gae_lambda * self.masks[step +
+                                                            1] * gae
+            gae = gae * self.bad_masks[step + 1]
+            self.returns[step] = gae + self.value_preds[step]
+           
+def eval_policy(policy, central_policy, envs, num_processes, device, use_adv=False, normalize_obs=True, in_es_train=True):
     total_reward = 0
     obs = envs.reset()
     
@@ -87,17 +125,21 @@ def eval_policy(policy, central_policy, envs, num_processes, device, normalize_o
         num_processes, policy.recurrent_hidden_state_size, device=device)
     eval_masks = torch.zeros(num_processes, 1, device=device)
     
+    num_steps = 5
+    rollouts = RolloutStorageES(num_steps, num_processes*2)
+    rollouts.to(device)
+
     if in_es_train:
         done=False
         while not done:
             with torch.no_grad():
-                _, action, _, eval_recurrent_hidden_states = policy.act(
+                value, action, _, eval_recurrent_hidden_states = policy.act(
                     obs,
                     eval_recurrent_hidden_states,
                     eval_masks,
                     deterministic=True)
                 
-            obs, reward, dones, _ = envs.step(action)
+            obs, reward, dones, infos = envs.step(action)
             if normalize_obs:
                 central_policy.base.normalizer.update_stats(obs)
             total_reward += np.mean(reward.detach().cpu().numpy())
@@ -106,6 +148,27 @@ def eval_policy(policy, central_policy, envs, num_processes, device, normalize_o
                 dtype=torch.float32,
                 device=device)
             done = dones[0]
+            
+            masks = torch.FloatTensor(
+                [[0.0] if done_ else [1.0] for done_ in dones])
+            bad_masks = torch.FloatTensor(
+                [[0.0] if 'bad_transition' in info.keys() else [1.0]
+                for info in infos])
+            rollouts.insert(value, reward, masks, bad_masks)
+        
+        if use_adv:
+            with torch.no_grad():
+                next_value = policy.get_value(
+                    obs, None, rollouts.masks[-1]).detach()
+            
+            rollouts.compute_returns(next_value, gamma=0.999, gae_lambda=0.95)
+            advantages = rollouts.returns[:-1] - rollouts.value_preds[:-1]
+            advantages = (advantages - advantages.mean()) / (
+                            advantages.std() + 1e-5)
+            
+            total_adv = advantages.sum().detach().cpu().numpy()
+            
+            return total_adv
         
         return total_reward
     

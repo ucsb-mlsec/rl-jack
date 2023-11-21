@@ -183,6 +183,8 @@ def get_args():
                         help='Whether to load ckpt')
     parser.add_argument('--evaluate', dest='evaluate', action='store_const', const=True, default=False,
                         help='evaluate the policy')
+    parser.add_argument('--use_adv', dest='use_adv', action='store_const', const=True, default=False,
+                        help='whether use adv in es')
 
     args = parser.parse_args()
 

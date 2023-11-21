@@ -56,15 +56,22 @@ def main():
     envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True, es=True)
   
     num_blocks = int(envs.observation_space.shape[0]/obs_size)
-    actor_critic = Policy(
-        envs.observation_space.shape,
-        envs.action_space,
-        args.use_attention,
-        device,
-        num_blocks,
-        base_kwargs={'recurrent': args.recurrent_policy,
-            'hidden_size': 1024})
-    actor_critic.to(device)
+    if args.load_ckpt:
+        actor_critic = torch.load("trained_models/es/evo_iter2.pt", map_location=device)[0]
+        actor_critic.to(device)
+        actor_critic.base.normalizer.mean = actor_critic.base.normalizer.mean.cpu()
+        actor_critic.base.normalizer.std = actor_critic.base.normalizer.std.cpu()
+    else:
+        actor_critic = Policy(
+            envs.observation_space.shape,
+            envs.action_space,
+            args.use_attention,
+            device,
+            num_blocks,
+            base_kwargs={'recurrent': args.recurrent_policy,
+                'hidden_size': 1024})
+        actor_critic.to(device)
+    print('use advantage value in ES: ', args.use_adv)
     
     optimizer = optim.Adam(actor_critic.parameters(), lr=args.lr, eps=args.eps, maximize=True)        
     evo_strategy = OpenAiES(
@@ -84,7 +91,7 @@ def main():
             utils.update_linear_schedule(
                 optimizer, i, num_updates, args.lr)
         
-        population = evo_strategy.generate_population(npop=5)
+        population = evo_strategy.generate_population(npop=10)
         
         rewards = []
         for idx, new_policy in enumerate(population):
@@ -92,7 +99,7 @@ def main():
             print("evaluate perturbed policy {}".format(idx))
             for _ in range(args.num_processes//2):
                 eval_time_start = time.time()
-                total_rew = eval_policy(new_policy, evo_strategy.model, envs, args.num_processes, device)
+                total_rew = eval_policy(new_policy, evo_strategy.model, envs, args.num_processes, device, use_adv=args.use_adv)
                 eval_time_end = time.time()
                 print('='*30)
                 print('One Policy Evaluation Running time:', (eval_time_end - eval_time_start) / 60, 'm')
@@ -123,7 +130,7 @@ def main():
         
         if i % args.log_interval == 0 and i > 0 :
             current_policy = evo_strategy.get_model()
-            ep_reward = eval_policy(current_policy, envs, args.num_processes, device, in_es_train=False)
+            ep_reward = eval_policy(current_policy, current_policy, envs, args.num_processes, device, in_es_train=False)
             if ep_reward > cur_best_ep_reward:
                 print("Updates {}, new max mean reward {}".format(i, ep_reward))
                 save_path = os.path.join(args.save_dir, 'es')

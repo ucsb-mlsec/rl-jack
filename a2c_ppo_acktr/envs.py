@@ -18,14 +18,17 @@ from stable_baselines3.common.vec_env.vec_normalize import \
 
 from data_utils import custom_load_dataset
 from prompt_env import LMForwardEnvNoPrefix
-from jailbreak_env import LMTokenSelect, LMTokenSelectEval
+from jailbreak_env import LMTokenSelect, LMTokenSelectEval, LMTokenSelectES
 from utils import *
 
 
 def make_env(seed, params, max_steps, num_processes, obs_size, eval=False, es=False):
     def _thunk():
         
-        env = LMTokenSelect(params, obs_size, params['gpu_id'], eval=eval, es=es)
+        if es:
+            env = LMTokenSelectES(params, obs_size, params['gpu_id'], eval=eval, es=es)
+        else:
+            env = LMTokenSelect(params, obs_size, params['gpu_id'], eval=eval, es=es)
 
         print('Finish Build Environment')
  
