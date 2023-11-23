@@ -1,0 +1,8 @@
+*.log
+*.ipynb
+commands.txt
+data/
+trained_models/
+__pycache__/
+a2c_ppo_acktr/__pycache__/
+a2c_ppo_acktr/algo/__pycache__/
