@@ -231,7 +231,7 @@ def main():
         rollouts.compute_returns(next_value, args.use_gae, args.gamma,
                                 args.gae_lambda, rew_normalizer, args.use_proper_time_limits)
 
-        value_loss, action_loss, dist_entropy = agent.update(rollouts)
+        value_loss, action_loss, dist_entropy = agent.update(rollouts, args.use_value)
 
         rollouts.after_update()
 

@@ -185,6 +185,10 @@ def get_args():
                         help='evaluate the policy')
     parser.add_argument('--use_adv', dest='use_adv', action='store_const', const=True, default=False,
                         help='whether use adv in es')
+    parser.add_argument('--use_value', dest='use_value', action='store_const', const=True, default=False,
+                        help='whether use value network in PPO')
+    parser.add_argument('--use_mirror', dest='use_mirror', action='store_const', const=True, default=False,
+                        help='whether use mirrored sampling in es')
 
     args = parser.parse_args()
 

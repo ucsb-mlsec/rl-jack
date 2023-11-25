@@ -31,8 +31,11 @@ class PPO():
 
         self.optimizer = optim.Adam(actor_critic.parameters(), lr=lr, eps=eps)
         
-    def update(self, rollouts):
-        advantages = rollouts.returns[:-1] - rollouts.value_preds[:-1]
+    def update(self, rollouts, use_value=True):
+        if use_value:
+            advantages = rollouts.returns[:-1] - rollouts.value_preds[:-1]
+        else:
+            advantages = rollouts.returns[:-1]
         advantages = (advantages - advantages.mean()) / (
             advantages.std() + 1e-5)
 
