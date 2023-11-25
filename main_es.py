@@ -32,7 +32,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
     # Construct params
-    params = {"num_processes": args.num_processes*2, 
+    params = {"num_processes": args.num_processes, 
               "tar_model": args.models, 
               'gpu_id': args.cuda_id}
   
@@ -90,8 +90,10 @@ def main():
             # decrease learning rate linearly
             utils.update_linear_schedule(
                 optimizer, i, num_updates, args.lr)
-        
-        population = evo_strategy.generate_population(npop=10)
+        if args.use_mirror:
+            population = evo_strategy.generate_mirror_population(npop=10)
+        else:
+            population = evo_strategy.generate_population(npop=10)
         
         rewards = []
         for idx, new_policy in enumerate(population):

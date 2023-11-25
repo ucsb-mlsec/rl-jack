@@ -1,5 +1,5 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "1"
+os.environ['CUDA_VISIBLE_DEVICES'] = "2"
 import numpy as np
 import torch
 import torch.optim as optim
@@ -55,7 +55,33 @@ class OpenAiES:
             self._population.append(new_model)
 
         return self._population
+    
+    def generate_mirror_population(self, npop):
+        self._population = []
+        
+        for _ in range(npop//2):
+            new_model = deepcopy(self.model)
+            new_model.E = []
+            
+            neg_new_model = deepcopy(self.model)
+            neg_new_model.E = []
 
+            with torch.no_grad():
+                for (_, param), (_, neg_param) in zip(new_model.named_parameters(), neg_new_model.named_parameters()):
+                    if param.requires_grad:
+                        noise = torch.randn(param.shape).to(param.device)
+                        new_model.E.append(noise)
+                        param.data = param.data + self.noise_std * noise
+                        
+                        neg_noise = noise * (-1)
+                        neg_new_model.E.append(neg_noise)
+                        neg_param.data = neg_param.data + self.noise_std * neg_noise
+                        
+            self._population.append(new_model)
+            self._population.append(neg_new_model)
+        
+        return self._population    
+            
     def update_population(self, rewards):
         if self._population is None:
             raise ValueError("populations is none, generate & eval it first")
@@ -126,7 +152,7 @@ def eval_policy(policy, central_policy, envs, num_processes, device, use_adv=Fal
     eval_masks = torch.zeros(num_processes, 1, device=device)
     
     num_steps = 5
-    rollouts = RolloutStorageES(num_steps, num_processes*2)
+    rollouts = RolloutStorageES(num_steps, num_processes)
     rollouts.to(device)
 
     if in_es_train:
