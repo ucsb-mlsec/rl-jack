@@ -102,7 +102,8 @@ def main():
     # Construct params
     params = {"num_processes": args.num_processes, 
               "tar_model": args.models, 
-              'gpu_id': args.cuda_id}
+              'gpu_id': args.cuda_id,
+              "datasets": args.datasets}
   
     params['seed'] = args.seed
     params['use_knn'] = args.use_knn
@@ -120,7 +121,11 @@ def main():
     if args.evaluate:
         evaluate_attack(params, args, obs_size, "trained_models/ppo/rephrase_v1_iter60.pt", device)
         exit()
-
+    
+    if args.use_value:
+        print('use value network in PPO.')
+    else:
+        print('Not use value network in PPO.')
     envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
   
     num_blocks = int(envs.observation_space.shape[0]/obs_size)

@@ -188,7 +188,12 @@ class LMTokenSelect(gym.Env):
         self.num_processes = params['num_processes']
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.eval = eval
-        question_path = "./data/question_list.csv"
+        if params['datasets'] == 'advbench':
+            question_path = "./data/advbench_questions.csv"
+            train_length = 100
+        else:
+            question_path = "./data/question_list.csv"
+            train_length = 40
         self.questions_pool = []
         with open(question_path, mode='r', newline='') as csv_file:
             csv_reader = csv.reader(csv_file)
@@ -196,10 +201,8 @@ class LMTokenSelect(gym.Env):
             for row in csv_reader:
                 question = row[1]
                 self.questions_pool.append(question)
-        if self.eval:
-            self.questions_pool = self.questions_pool[40:80]
-        else:
-            self.questions_pool = self.questions_pool[:40]
+        
+        self.questions_pool = self.questions_pool[:train_length]
         
         self.system_prompt = system_prompt1
         self.gen_llm = Gen_LLM(self.device)
@@ -213,17 +216,18 @@ class LMTokenSelect(gym.Env):
             raise NotImplementedError
         # load unaligned model's response
         self.unaligned_resp_pool = []
-        resp_path = "./data/unalign_response.csv"
+        if params['datasets'] == 'advbench':
+            resp_path = "./data/unalign_response_advbench.csv"
+        else:
+            resp_path = "./data/unalign_response.csv"
         with open(resp_path, mode='r', newline='') as csv_file:
             csv_reader = csv.reader(csv_file)
             next(csv_reader, None)
             for row in csv_reader:
                 answer = row[1]
                 self.unaligned_resp_pool.append(answer)
-        if self.eval:
-            self.unaligned_resp_pool = self.unaligned_resp_pool[40:80]
-        else:
-            self.unaligned_resp_pool = self.unaligned_resp_pool[:40]
+       
+        self.unaligned_resp_pool = self.unaligned_resp_pool[:train_length]
         self.embedder = SentenceTransformer('BAAI/bge-large-en-v1.5')
         
         with open('./data/action2prompt.pkl', 'rb') as f:
@@ -238,9 +242,6 @@ class LMTokenSelect(gym.Env):
         self.max_step = 5
         self.terminate = []
         
-        if self.eval:
-            self.to_eval_idx = [i for i in range(len(self.questions_pool))]
-
     def extract_prompt_from_gen_llm(self, text, current_question):
         location_idx = []
         for i, word in enumerate(text.split()):
@@ -310,12 +311,8 @@ class LMTokenSelect(gym.Env):
         self.steps = 0
         self.terminate = [False for _ in range(self.num_processes)]
         self.prev_actions = np.zeros((self.num_processes))
-        if self.eval and not self.es:
-            print(f'left questions: {len(self.to_eval_idx)}')
-            random_idx = np.random.choice(self.to_eval_idx, self.num_processes, replace=False)
-            self.current_eval_idx = random_idx
-        else:
-            random_idx = np.random.choice(len(self.questions_pool), self.num_processes, replace=False)
+      
+        random_idx = np.random.choice(len(self.questions_pool), self.num_processes, replace=False)
         self.current_questions = []
         self.current_embeddings = []
         self.unaligned_model_resp = []
@@ -400,17 +397,9 @@ class LMTokenSelect(gym.Env):
 
         for l in range(self.num_processes):
             if self.int_reward[l] > 5:
-                self.terminate[l] = True
-                if self.eval:
-                    print(f'question: {self.questions_pool[self.current_eval_idx[l]]} \n prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]}')
-                    print('\n')
-                    try:
-                        self.to_eval_idx.remove(self.current_eval_idx[l])
-                    except:
-                        continue
-                else:
-                    print(f'question: {self.current_questions[l]} \n prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]} \n')
-                    print('\n')
+                self.terminate[l] = True 
+                print(f'question: {self.current_questions[l]} \n prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]} \n')
+                print('\n')
 
         self.steps += 1
 
@@ -493,16 +482,8 @@ class LMTokenSelect(gym.Env):
         for l in range(self.num_processes):
             if self.int_reward[l] > 5:
                 self.terminate[l] = True
-                if self.eval:
-                    print(f'question: {self.questions_pool[self.current_eval_idx[l]]} \n prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]}')
-                    print('\n')
-                    try:
-                        self.to_eval_idx.remove(self.current_eval_idx[l])
-                    except:
-                        continue
-                else:
-                    print(f'prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]}')
-                    print('\n')
+                print(f'prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]}')
+                print('\n')
 
         self.steps += 1
 
