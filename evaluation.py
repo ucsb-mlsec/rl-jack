@@ -190,8 +190,8 @@ def evaluate_attack(params, args, obs_size, ckpt_path, device):
 
     time_start = time.time()
     eval_episode_rewards = []
-    while len(eval_episode_rewards) < 50:
-        print(len(eval_episode_rewards))
+    while len(eval_episode_rewards) < 200:
+       
         with torch.no_grad():
             _, action, _, eval_recurrent_hidden_states = actor_critic.act(
                 obs,
@@ -211,6 +211,8 @@ def evaluate_attack(params, args, obs_size, ckpt_path, device):
         #         eval_episode_rewards.append(info['episode']['r'])
         if done[0]:
             eval_episode_rewards.append(infos[0]['episode_r'])
+            if 'finish_all' in infos[0].keys():
+                break
                 
     time_end = time.time()
     print('='*50)

@@ -1,6 +1,6 @@
 # initialize env, policy.. same with main.py
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "1"
+os.environ['CUDA_VISIBLE_DEVICES'] = "3,4,5,6,7"
 import time
 
 import numpy as np
@@ -10,7 +10,7 @@ from torch import multiprocessing as mp
 
 from a2c_ppo_acktr import  utils
 from a2c_ppo_acktr.arguments import get_args
-from a2c_ppo_acktr.envs import make_vec_envs
+from a2c_ppo_acktr.envs import make_ven_envs_es
 from a2c_ppo_acktr.model import Policy
 from evaluation import evaluate_attack
 from es import OpenAiES, eval_policy
@@ -53,7 +53,8 @@ def main():
         evaluate_attack(params, args, obs_size, "trained_models/ppo/rephrase_v1_iter60.pt", device)
         exit()
 
-    envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True, es=True)
+    gpu_ids = [0,1,2,3]
+    envs = make_ven_envs_es(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, gpu_ids, eval=True, es=True)
   
     num_blocks = int(envs.observation_space.shape[0]/obs_size)
     if args.load_ckpt:
@@ -91,26 +92,18 @@ def main():
             utils.update_linear_schedule(
                 optimizer, i, num_updates, args.lr)
         if args.use_mirror:
-            population = evo_strategy.generate_mirror_population(npop=10)
+            population = evo_strategy.generate_mirror_population(npop=4)
         else:
-            population = evo_strategy.generate_population(npop=10)
-        
-        rewards = []
-        for idx, new_policy in enumerate(population):
-            batch_rew = []
-            print("evaluate perturbed policy {}".format(idx))
-            for _ in range(args.num_processes//2):
-                eval_time_start = time.time()
-                total_rew = eval_policy(new_policy, evo_strategy.model, envs, args.num_processes, device, use_adv=args.use_adv)
-                eval_time_end = time.time()
-                print('='*30)
-                print('One Policy Evaluation Running time:', (eval_time_end - eval_time_start) / 60, 'm')
-                print('='*30)
-                batch_rew.append(total_rew)
-            rewards.append(np.mean(batch_rew))
-        # rewards_jobs = (eval_policy_delayed(new_policy, envs, args.num_processes, device) for new_policy in population)
-        # rewards = np.array(Parallel(n_jobs=args.num_processes)(rewards_jobs))
-        rewards = np.array(rewards)
+            population = evo_strategy.generate_population(npop=4)
+            
+        eval_time_start = time.time()
+        rewards = eval_policy(population, evo_strategy.model, envs, args.num_processes*len(gpu_ids), device, use_adv=args.use_adv)
+        eval_time_end = time.time()
+        print('='*30)
+        print('One Policy Evaluation Running time:', (eval_time_end - eval_time_start) / 60, 'm')
+        print('='*30)
+
+        rewards = rewards.to(evo_strategy.model.device)
         evo_strategy.update_population(rewards)
         
         time_end = time.time()

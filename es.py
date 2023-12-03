@@ -1,5 +1,5 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "2"
+os.environ['CUDA_VISIBLE_DEVICES'] = "3,4,5,6,7"
 import numpy as np
 import torch
 import torch.optim as optim
@@ -144,76 +144,50 @@ class RolloutStorageES(object):
             self.returns[step] = gae + self.value_preds[step]
            
 def eval_policy(policy, central_policy, envs, num_processes, device, use_adv=False, normalize_obs=True, in_es_train=True):
-    total_reward = 0
+    total_reward = torch.zeros((4,1))
     obs = envs.reset()
     
-    eval_recurrent_hidden_states = torch.zeros(
-        num_processes, policy.recurrent_hidden_state_size, device=device)
-    eval_masks = torch.zeros(num_processes, 1, device=device)
-    
-    num_steps = 5
-    rollouts = RolloutStorageES(num_steps, num_processes)
-    rollouts.to(device)
-
+    actions = torch.zeros(4,4,1).to(device)
     if in_es_train:
         done=False
         while not done:
-            with torch.no_grad():
-                value, action, _, eval_recurrent_hidden_states = policy.act(
-                    obs,
-                    eval_recurrent_hidden_states,
-                    eval_masks,
-                    deterministic=True)
+            for idx, p in enumerate(policy):
+                with torch.no_grad():
+                    _, action, _, _ = p.act(
+                        obs[idx],
+                        None,
+                        None,
+                        deterministic=True)
+                actions[idx] = action
                 
-            obs, reward, dones, infos = envs.step(action)
+            obs, reward, dones, infos = envs.step(actions)
             if normalize_obs:
                 central_policy.base.normalizer.update_stats(obs)
-            total_reward += np.mean(reward.detach().cpu().numpy())
-            eval_masks = torch.tensor(
-                [[0.0] if done_ else [1.0] for done_ in dones],
-                dtype=torch.float32,
-                device=device)
+            
+            reward = reward.squeeze()
+            for idx in range(4):
+                total_reward[idx] += reward[idx].mean()
+            if isinstance(dones[0], np.ndarray):
+                dones = dones[0]
+
             done = dones[0]
             
-            masks = torch.FloatTensor(
-                [[0.0] if done_ else [1.0] for done_ in dones])
-            bad_masks = torch.FloatTensor(
-                [[0.0] if 'bad_transition' in info.keys() else [1.0]
-                for info in infos])
-            rollouts.insert(value, reward, masks, bad_masks)
-        
-        if use_adv:
-            with torch.no_grad():
-                next_value = policy.get_value(
-                    obs, None, rollouts.masks[-1]).detach()
-            
-            rollouts.compute_returns(next_value, gamma=0.999, gae_lambda=0.95)
-            advantages = rollouts.returns[:-1] - rollouts.value_preds[:-1]
-            advantages = (advantages - advantages.mean()) / (
-                            advantages.std() + 1e-5)
-            
-            total_adv = advantages.sum().detach().cpu().numpy()
-            
-            return total_adv
-        
         return total_reward
     
     else:
         eval_episode_rewards = []
         while len(eval_episode_rewards) < 5:
             with torch.no_grad():
-                _, action, _, eval_recurrent_hidden_states = policy.act(
+                _, action, _, _ = policy.act(
                     obs,
-                    eval_recurrent_hidden_states,
-                    eval_masks,
+                    None,
+                    None,
                     deterministic=True)
-            obs, _, done, infos = envs.step(action)
-            eval_masks = torch.tensor(
-                [[0.0] if done_ else [1.0] for done_ in done],
-                dtype=torch.float32,
-                device=device)
-            
-            if done[0]:
+            obs, _, dones, infos = envs.step(action)
+            if isinstance(dones[0], np.ndarray):
+                dones = dones[0]
+         
+            if dones[0]:
                 total_rew = []
                 for info in infos:
                     total_rew.append(info['episode_r'])

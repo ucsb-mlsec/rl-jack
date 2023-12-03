@@ -189,7 +189,7 @@ def get_args():
                         help='whether use value network in PPO')
     parser.add_argument('--use_mirror', dest='use_mirror', action='store_const', const=True, default=False,
                         help='whether use mirrored sampling in es')
-
+    parser.add_argument('--ckpt_path', default='/tmp/gym/',help='directory to load pretrained policy')
     args = parser.parse_args()
 
     args.cuda = not args.no_cuda and torch.cuda.is_available()

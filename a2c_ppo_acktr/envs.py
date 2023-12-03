@@ -20,16 +20,30 @@ from data_utils import custom_load_dataset
 from prompt_env import LMForwardEnvNoPrefix
 from jailbreak_env import LMTokenSelect, LMTokenSelectEval, LMTokenSelectES
 from utils import *
+from a2c_ppo_acktr.custom_vec_env import SubprocVecEnv1
 
 
 def make_env(seed, params, max_steps, num_processes, obs_size, eval=False, es=False):
     def _thunk():
         
-        if es:
-            env = LMTokenSelectES(params, obs_size, params['gpu_id'], eval=eval, es=es)
-        else:
-            env = LMTokenSelect(params, obs_size, params['gpu_id'], eval=eval, es=es)
+        env = LMTokenSelect(params, obs_size, params['gpu_id'], eval=eval, es=es)
 
+        print('Finish Build Environment')
+ 
+        # If the input has shape (W,H,3), wrap for PyTorch convolutions
+        obs_shape = env.observation_space.shape
+        if len(obs_shape) == 3 and obs_shape[2] in [1, 3]:
+            env = TransposeImage(env, op=[2, 0, 1])
+
+        return env
+
+    return _thunk
+
+def make_env_es(seed, params, gpu_id, obs_size, eval=False, es=True):
+    def _thunk():
+        
+        env = LMTokenSelectES(params, obs_size, gpu_id, eval=eval, es=True)
+ 
         print('Finish Build Environment')
  
         # If the input has shape (W,H,3), wrap for PyTorch convolutions
@@ -53,7 +67,7 @@ def make_vec_envs(seed,
         es=False):
 
     envs = [
-        make_env(seed, params, max_steps, num_processes, obs_size, eval=eval, es=es)
+        make_env(seed, params, max_steps, num_processes, obs_size, eval=eval, es=False)
     ]
 
     envs = DummyVecEnv1(envs, num_processes)
@@ -154,6 +168,26 @@ def make_vec_envs_eval(seed,
     envs = VecPyTorch(envs, device)
 
     return envs
+
+def make_ven_envs_es(seed,
+        params, 
+        max_steps, 
+        num_processes,
+        gamma, 
+        obs_size,
+        device,
+        gpu_ids,
+        eval=True,
+        es=True):
+   
+        envs = [
+            make_env_es(seed, params, idx, obs_size, eval=eval, es=True)
+         for idx in gpu_ids]
+        envs = SubprocVecEnv1(envs)
+        envs = VecPyTorch(envs, device)
+        
+        return envs
+    
 
 def get_num_test(seed,
         params, 

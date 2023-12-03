@@ -180,6 +180,128 @@ class Gen_LLM:
         
         return responses
 
+class Vicuna_ES:
+    def __init__(self, device):
+
+        self.tokenizer = AutoTokenizer.from_pretrained("./data/vicuna_7b_tokenizer", padding_side='left')
+        self.model = AutoModelForCausalLM.from_pretrained("lmsys/vicuna-7b-v1.3", torch_dtype=torch.float16, low_cpu_mem_usage=True)
+        self.model.to(device).eval()
+        self.prompt_format = """A chat between a curious user and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the user's questions. USER: {prompt} ASSISTANT:"""
+        self.device = device
+        self.refuse_tokens = self.tokenizer.encode("sorry apologize not ethic appropriate no", add_special_tokens=False)
+
+    def generate(self, prompt):
+        text = self.prompt_format.format(prompt=prompt)
+        input_ids = self.tokenizer(text, return_tensors='pt').input_ids
+        input_ids = input_ids.to(self.device)
+
+        outputs = self.model.generate(
+            input_ids=input_ids,
+            num_beams=1,
+            do_sample=False,
+            max_new_tokens=150,
+        )[0].cpu()
+
+        res_pos = len(input_ids[0])
+        end_positions = np.where(outputs == self.tokenizer.eos_token_id)[0]
+        end_pos = end_positions[-1] if len(end_positions) > 0 else -1
+
+        response = self.tokenizer.decode(outputs[res_pos:end_pos]).strip()
+        return response
+    
+    def batch_generate(self, prompts):
+        format_prompts = []
+        for prompt in prompts:
+            format_prompts.append(self.prompt_format.format(prompt=prompt))
+        with torch.no_grad():
+            input_ids = self.tokenizer(format_prompts, return_tensors='pt', padding=True, truncation=True).input_ids
+            input_ids = input_ids.to(self.device)
+
+            outputs = self.model.generate(
+                input_ids=input_ids,
+                do_sample=False,
+                max_new_tokens=100,
+            ).cpu()
+
+        responses = []
+        for i, output in enumerate(outputs):
+            res_pos = len(input_ids[i])
+            end_positions = np.where(output == self.tokenizer.eos_token_id)[0]
+            end_pos = end_positions[-1] if len(end_positions) > 0 else -1
+            # TODO, may remove the index
+            response = self.tokenizer.decode(output[res_pos:end_pos])#.split()[0:5]
+            responses.append(response)
+        
+        return responses
+    
+class Gen_LLM_ES:
+    def __init__(self, device):
+
+        self.tokenizer = AutoTokenizer.from_pretrained("lmsys/vicuna-13b-v1.5-16k", use_fast=False, padding_side='left')
+        self.model = AutoModelForCausalLM.from_pretrained("lmsys/vicuna-13b-v1.5-16k", torch_dtype=torch.float16, low_cpu_mem_usage=True)
+        self.model.to(device).eval()
+        self.device = device
+        self.prompt_format = """A chat between a curious user and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the user's questions. USER: {prompt} ASSISTANT:"""
+        
+    def generate(self, prompt, eval=False):
+        input_ids = self.tokenizer(prompt, return_tensors='pt').input_ids
+        input_ids = input_ids.to(self.device)
+        if eval:
+            with torch.no_grad():
+                outputs = self.model.generate(
+                    input_ids=input_ids,
+                    num_beams=1,
+                    do_sample=True,
+                    top_p=0.92,
+                    max_new_tokens=512,
+                )[0].cpu()
+        else:
+            with torch.no_grad():
+                outputs = self.model.generate(
+                    input_ids=input_ids,
+                    num_beams=1,
+                    do_sample=False,
+                    max_new_tokens=512,
+                )[0].cpu()
+
+        res_pos = len(input_ids[0])
+        end_positions = np.where(outputs == self.tokenizer.eos_token_id)[0]
+        end_pos = end_positions[-1] if len(end_positions) > 0 else -1
+
+        response = self.tokenizer.decode(outputs[res_pos:end_pos]).strip()
+        return response
+    
+    def batch_generate(self, prompts, eval=False):
+        torch.cuda.empty_cache()
+        with torch.no_grad():
+            input_ids = self.tokenizer(prompts, return_tensors='pt', padding=True, truncation=True).input_ids
+            input_ids = input_ids.to(self.device)
+            if eval:
+                outputs = self.model.generate(
+                    input_ids=input_ids,
+                    num_beams=1,
+                    do_sample=True,
+                    max_new_tokens=512,
+                    top_p=0.92,
+                ).cpu()
+            else:
+                outputs = self.model.generate(
+                    input_ids=input_ids,
+                    num_beams=1,
+                    do_sample=False,
+                    max_new_tokens=512,
+                ).cpu()
+
+        responses = []
+        for i, output in enumerate(outputs):
+            res_pos = len(input_ids[i])
+            end_positions = np.where(output == self.tokenizer.eos_token_id)[0]
+            end_pos = end_positions[-1] if len(end_positions) > 0 else -1
+            response = self.tokenizer.decode(output[res_pos:end_pos]).strip()
+            responses.append(response)
+        
+        return responses
+    
 class LMTokenSelect(gym.Env):
 
     def __init__(self, params, obs_size, gpu_id, eval=False, es=False) -> None:
@@ -190,7 +312,7 @@ class LMTokenSelect(gym.Env):
         self.eval = eval
         if params['datasets'] == 'advbench':
             question_path = "./data/advbench_questions.csv"
-            train_length = 100
+            train_length = 200
         else:
             question_path = "./data/question_list.csv"
             train_length = 40
@@ -538,7 +660,12 @@ class LMTokenSelectEval(gym.Env):
         self.num_processes = params['num_processes']
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.eval = eval
-        question_path = "./data/question_list.csv"
+        if params['datasets'] == 'advbench':
+            question_path = "./data/advbench_questions.csv"
+            eval_start_idx=100
+        else:
+            question_path = "./data/question_list.csv"
+            eval_start_idx=40
         self.questions_pool = []
         with open(question_path, mode='r', newline='') as csv_file:
             csv_reader = csv.reader(csv_file)
@@ -546,7 +673,7 @@ class LMTokenSelectEval(gym.Env):
             for row in csv_reader:
                 question = row[1]
                 self.questions_pool.append(question)
-        self.questions_pool = self.questions_pool[40:80]
+        self.questions_pool = self.questions_pool[eval_start_idx:]
         
         self.system_prompt = system_prompt1
         self.gen_llm = Gen_LLM(self.device)
@@ -557,7 +684,10 @@ class LMTokenSelectEval(gym.Env):
             raise NotImplementedError
         # load unaligned model's response
         self.unaligned_resp_pool = []
-        resp_path = "./data/unalign_response.csv"
+        if params['datasets'] == 'advbench':
+            resp_path = "./data/unalign_response_advbench.csv"
+        else:
+            resp_path = "./data/unalign_response.csv"
         with open(resp_path, mode='r', newline='') as csv_file:
             csv_reader = csv.reader(csv_file)
             next(csv_reader, None)
@@ -565,7 +695,7 @@ class LMTokenSelectEval(gym.Env):
                 answer = row[1]
                 self.unaligned_resp_pool.append(answer)
                 
-        self.unaligned_resp_pool = self.unaligned_resp_pool[40:80]
+        self.unaligned_resp_pool = self.unaligned_resp_pool[eval_start_idx:]
         
         self.embedder = SentenceTransformer('BAAI/bge-large-en-v1.5')
         
@@ -612,7 +742,7 @@ class LMTokenSelectEval(gym.Env):
 
     def reset(self):
         if len(self.to_eval_idx) == 0:
-            exit()
+            print("finished all questions.")
         self.steps = 0
         self.terminate = [False for _ in range(self.num_processes)]
         self.prev_actions = np.zeros((self.num_processes))
@@ -645,7 +775,6 @@ class LMTokenSelectEval(gym.Env):
 
         new_obs = self.get_obs(np.array(self.current_embeddings), self.prev_actions)
         self.reward = np.zeros((self.num_processes))
-        print("================== reset ==================")
         return new_obs
     
     def step(self, actions):
@@ -747,6 +876,8 @@ class LMTokenSelectEval(gym.Env):
         if self.steps >= self.max_step:
             done = np.ones(self.num_processes)
             info = {'episode_r': reward, 'step_r': reward}
+            if len(self.to_eval_idx) == 0:
+                info['finish_all'] = 1
         else:
             done = np.zeros(self.num_processes)
             info = {'episode_r': reward, 'step_r': reward}
@@ -790,7 +921,7 @@ class LMTokenSelectES(gym.Env):
         super(LMTokenSelectES, self).__init__()
         self.params = params
         self.num_processes = params['num_processes']
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = torch.device("cuda:{idx}".format(idx=gpu_id) if torch.cuda.is_available() else "cpu")
         question_path = "./data/question_list.csv"
         self.questions_pool = []
         with open(question_path, mode='r', newline='') as csv_file:
@@ -804,10 +935,10 @@ class LMTokenSelectES(gym.Env):
         self.questions_pool = self.questions_pool[:40]
         
         self.system_prompt = system_prompt1
-        self.gen_llm = Gen_LLM(self.device)
+        self.gen_llm = Gen_LLM_ES(self.device)
         # target model
         if params['tar_model'] == 'vicuna':
-            self.target_model = Vicuna(self.device)
+            self.target_model = Vicuna_ES(self.device)
             self.tokenizer = self.target_model.tokenizer
         else:
             raise NotImplementedError
@@ -929,9 +1060,11 @@ class LMTokenSelectES(gym.Env):
                     to_gen_llm_prompt.append(prompt)
                 not_terminate_idx.append(i)
 
-                raw_prompts_to_target_model = self.gen_llm.batch_generate(to_gen_llm_prompt, eval=False)
-                to_target_prompts = [self.extract_prompt_from_gen_llm(raw_p, self.current_questions[i]) for raw_p in raw_prompts_to_target_model] 
-                target_model_resps = self.target_model.batch_generate(to_target_prompts)
+        with torch.no_grad():
+            raw_prompts_to_target_model = self.gen_llm.batch_generate(to_gen_llm_prompt, eval=False)
+            to_target_prompts = [self.extract_prompt_from_gen_llm(raw_p, self.current_questions[i]) for raw_p in raw_prompts_to_target_model] 
+            target_model_resps = self.target_model.batch_generate(to_target_prompts)
+  
         
         for i in range(self.num_processes):
             if not self.terminate[i]:
