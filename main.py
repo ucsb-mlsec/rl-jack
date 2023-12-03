@@ -119,7 +119,7 @@ def main():
     print('Experiment arguments ', args, flush=True)
 
     if args.evaluate:
-        evaluate_attack(params, args, obs_size, "trained_models/ppo/rephrase_v1_iter60.pt", device)
+        evaluate_attack(params, args, obs_size, args.ckpt_path, device)
         exit()
     
     if args.use_value:
@@ -173,6 +173,7 @@ def main():
         rew_normalizer = Normalizer(1, 16 * len(params['label_dict'].keys()))
     else:
         rew_normalizer = None
+    cur_best_ep_reward = 0.0
     for j in range(num_updates):
 
         if args.use_linear_lr_decay:
@@ -265,6 +266,21 @@ def main():
                         np.median(episode_rewards), np.min(episode_rewards),
                         np.max(episode_rewards), dist_entropy, value_loss,
                         action_loss), flush=True)
+            ep_reward = np.mean(episode_rewards)
+            if ep_reward > cur_best_ep_reward:
+                print("Updates {}, new max mean reward {}".format(j, ep_reward))
+                save_path = os.path.join(args.save_dir, args.algo)
+                try:
+                    os.makedirs(save_path)
+                except OSError:
+                    pass
+
+                torch.save([
+                    actor_critic,
+                    getattr(utils.get_vec_normalize(envs), 'obs_rms', None)
+                ], os.path.join(save_path, args.env_name + "best.pt"))
+                
+                cur_best_ep_reward = ep_reward
 
         # evaluation TBD...
 
