@@ -265,8 +265,8 @@ class VecPyTorch(VecEnvWrapper):
 
     def reset(self):
         obs = self.venv.reset()
-        # obs = torch.from_numpy(obs).float().to(self.device)
-        obs = torch.from_numpy(obs).float().cuda()
+        obs = torch.from_numpy(obs).float().to(self.device)
+        # obs = torch.from_numpy(obs).float().cuda()
         return obs
 
     def step_async(self, actions):

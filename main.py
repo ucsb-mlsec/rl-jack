@@ -1,5 +1,4 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "1"
 import copy
 import time
 from collections import deque
@@ -96,8 +95,8 @@ def main():
     utils.cleanup_log_dir(eval_log_dir)
 
     torch.set_num_threads(1)
-    # device = torch.device("cuda:{}".format(args.cuda_id) if args.cuda else "cpu")
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("cuda:{}".format(args.cuda_id) if args.cuda else "cpu")
+    # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     
     # Construct params
     params = {"num_processes": args.num_processes, 

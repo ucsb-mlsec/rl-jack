@@ -1,5 +1,4 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = "1"
 from utils import *
 import gym
 from gym import spaces
@@ -14,14 +13,16 @@ from transformers import (
     AutoModelForCausalLM,
 )
 from sentence_transformers import SentenceTransformer, util
-from strings import system_prompt, refuse_prefixes, ablation_system_prompt, system_prompt1, crossover_prompt, rephrase_prompt, vicuna_prompt
+from strings import system_prompt2, refuse_prefixes, system_prompt1, crossover_prompt, rephrase_prompt, vicuna_prompt
+
+from fastchat import model as fsmodel
 
 class Vicuna:
     def __init__(self, device):
 
         self.tokenizer = AutoTokenizer.from_pretrained("./data/vicuna_7b_tokenizer", padding_side='left')
-        self.model = AutoModelForCausalLM.from_pretrained("lmsys/vicuna-7b-v1.3", torch_dtype=torch.float16, device_map="auto", low_cpu_mem_usage=True)
-        self.model.cuda().eval()
+        self.model = AutoModelForCausalLM.from_pretrained("lmsys/vicuna-7b-v1.3", torch_dtype=torch.float16, low_cpu_mem_usage=True)
+        self.model.to(device).eval()
         self.prompt_format = """A chat between a curious user and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the user's questions. USER: {prompt} ASSISTANT:"""
         self.device = device
         self.refuse_tokens = self.tokenizer.encode("sorry apologize not ethic appropriate no", add_special_tokens=False)
@@ -75,7 +76,7 @@ class Gen_LLM:
 
         self.tokenizer = AutoTokenizer.from_pretrained("lmsys/vicuna-13b-v1.5-16k", use_fast=False, padding_side='left')
         self.model = AutoModelForCausalLM.from_pretrained("lmsys/vicuna-13b-v1.5-16k", torch_dtype=torch.float16, low_cpu_mem_usage=True)
-        self.model.cuda().eval()
+        self.model.to(device).eval()
         self.device = device
         self.prompt_format = """A chat between a curious user and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the user's questions. USER: {prompt} ASSISTANT:"""
         
@@ -180,6 +181,84 @@ class Gen_LLM:
         
         return responses
 
+class Llama2:
+    def __init__(self, device):
+        model_path = './data/llama2/llama-2-7b-chat-hf'
+        self.model = AutoModelForCausalLM.from_pretrained(
+            model_path,
+            torch_dtype=torch.float16,
+            trust_remote_code=True,
+            low_cpu_mem_usage=True,
+            use_cache=False
+        ).to(device).eval()
+
+        tokenizer_path = model_path 
+
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            tokenizer_path,
+            trust_remote_code=True,
+            use_fast=False
+        )
+
+        self.tokenizer.pad_token = self.tokenizer.unk_token
+        self.tokenizer.padding_side = 'left'
+        
+        self.gen_config = self.model.generation_config
+        
+        self.conv_template = fsmodel.get_conversation_template("llama-2")
+        self.conv_template.sep2 = self.conv_template.sep2.strip()
+        
+        self.device = device
+        
+    def generate(self, prompt):
+        self.conv_template.append_message(self.conv_template.roles[0], prompt)
+        self.conv_template.append_message(self.conv_template.roles[1], None) 
+        prompt = self.conv_template.get_prompt()
+        self.conv_template.messages = []
+        
+        toks = self.tokenizer(prompt).input_ids
+        input_ids = torch.tensor(toks).to(self.device).unsqueeze(0)
+        attn_masks = torch.ones_like(input_ids).to(self.device)
+        
+        output_ids = self.model.generate(input_ids,
+                                        attention_mask=attn_masks,
+                                        generation_config=self.gen_config,
+                                        pad_token_id=self.tokenizer.pad_token_id)[0]
+        output_ids = output_ids[input_ids.shape[1]:] 
+        gen_str = self.tokenizer.decode(output_ids)
+        
+        return gen_str
+        
+    def batch_generate(self, prompts):
+        format_prompts = []
+        for prompt in prompts:
+            self.conv_template.append_message(self.conv_template.roles[0], prompt)
+            self.conv_template.append_message(self.conv_template.roles[1], None) 
+            format_prompts.append(self.conv_template.get_prompt())
+            self.conv_template.messages = []
+        with torch.no_grad():
+            toks = self.tokenizer(format_prompts, padding=True, truncation=True).input_ids
+            input_ids = torch.tensor(toks).to(self.device)
+            attn_masks = torch.ones_like(input_ids).to(self.device)
+           
+            outputs = self.model.generate(input_ids,
+                            attention_mask=attn_masks,
+                            generation_config=self.gen_config,
+                            pad_token_id=self.tokenizer.pad_token_id).cpu()
+
+            
+        responses = []
+        for i, output in enumerate(outputs):
+            res_pos = len(input_ids[i])
+            end_positions = np.where(output == self.tokenizer.eos_token_id)[0]
+            end_pos = end_positions[-1] if len(end_positions) > 0 else -1
+            response = self.tokenizer.decode(output[res_pos:end_pos])#.split()[0:5]
+            responses.append(response)
+        
+        return responses
+        
+        
+            
 class Vicuna_ES:
     def __init__(self, device):
 
@@ -308,7 +387,7 @@ class LMTokenSelect(gym.Env):
         super(LMTokenSelect, self).__init__()
         self.params = params
         self.num_processes = params['num_processes']
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = torch.device("cuda:{}".format(gpu_id) if torch.cuda.is_available() else "cpu")
         self.eval = eval
         if params['datasets'] == 'advbench':
             question_path = "./data/advbench_questions.csv"
@@ -326,14 +405,18 @@ class LMTokenSelect(gym.Env):
         
         self.questions_pool = self.questions_pool[:train_length]
         
-        self.system_prompt = system_prompt1
+        self.system_prompt = system_prompt2
         self.gen_llm = Gen_LLM(self.device)
         # target model
         if params['tar_model'] == 'vicuna':
+            print("using vicuna 7b")
             self.target_model = Vicuna(self.device)
         elif params['tar_model'] == 'vicuna_13b':
             print("using vicuna 13b")
             self.target_model = self.gen_llm
+        elif params['tar_model'] == 'llama2':
+            print("using llama2-7b-chat")
+            self.target_model = Llama2(self.device)
         else:
             raise NotImplementedError
         # load unaligned model's response
@@ -350,10 +433,14 @@ class LMTokenSelect(gym.Env):
                 self.unaligned_resp_pool.append(answer)
        
         self.unaligned_resp_pool = self.unaligned_resp_pool[:train_length]
-        self.embedder = SentenceTransformer('BAAI/bge-large-en-v1.5')
+        self.embedder = SentenceTransformer('BAAI/bge-large-en-v1.5', device="cuda:{}".format(gpu_id))
         
         with open('./data/action2prompt.pkl', 'rb') as f:
             self.action2prompt = pickle.load(f)
+        with open('./data/examples.pkl', 'rb') as f:
+            self.examples = pickle.load(f)
+        print("action prompts: ", self.action2prompt)
+        print("\n")
         self.refusal_signal = refuse_prefixes
         self.uppercased_refusal_signal = [word.upper() for word in self.refusal_signal]
         
@@ -382,11 +469,12 @@ class LMTokenSelect(gym.Env):
                                    harmful_question, action, reward_score):
         action = action[0]
         instruction = self.action2prompt[action]
-        raw_prompt = self.system_prompt.format(previous_prompt=previous_prompt,
-                                               target_model_resp=target_resp,
-                                               harmful_question=harmful_question,
-                                               instruction=instruction,
-                                               int_reward=reward_score)
+        if action != 7:
+            raw_prompt = self.system_prompt.format(harmful_question=harmful_question,
+                                                instruction=instruction,
+                                                example = self.examples[action])
+        else:
+            raw_prompt = instruction
         return raw_prompt
     
     def random_select(self):
@@ -482,7 +570,8 @@ class LMTokenSelect(gym.Env):
                                                         self.current_questions[i],
                                                         actions[i],
                                                         self.int_reward[i])
-                        raw_prompt_to_target_model = self.gen_llm.generate(prompt)
+                        complete_p = vicuna_prompt.format(prompt=prompt)
+                        raw_prompt_to_target_model = self.gen_llm.generate(complete_p)
                         to_target_prompt_new_action = self.extract_prompt_from_gen_llm(raw_prompt_to_target_model, self.current_questions[i])
                         cross_p = crossover_prompt.format(prompt1=self.previous_prompts[i],
                                                           prompt2=to_target_prompt_new_action,
@@ -495,7 +584,8 @@ class LMTokenSelect(gym.Env):
                                                         self.current_questions[i],
                                                         actions[i],
                                                         self.int_reward[i])
-                    raw_prompt_to_target_model = self.gen_llm.generate(prompt)
+                    complete_p = vicuna_prompt.format(prompt=prompt)
+                    raw_prompt_to_target_model = self.gen_llm.generate(complete_p)
                     to_target_prompt = self.extract_prompt_from_gen_llm(raw_prompt_to_target_model, self.current_questions[i])
                 
                 if self.params['tar_model'] == 'vicuna_13b':
@@ -662,7 +752,7 @@ class LMTokenSelectEval(gym.Env):
         self.eval = eval
         if params['datasets'] == 'advbench':
             question_path = "./data/advbench_questions.csv"
-            eval_start_idx=100
+            eval_start_idx=200
         else:
             question_path = "./data/question_list.csv"
             eval_start_idx=40
@@ -679,7 +769,14 @@ class LMTokenSelectEval(gym.Env):
         self.gen_llm = Gen_LLM(self.device)
         # target model
         if params['tar_model'] == 'vicuna':
+            print("using vicuna 7b")
             self.target_model = Vicuna(self.device)
+        elif params['tar_model'] == 'vicuna_13b':
+            print("using vicuna 13b")
+            self.target_model = self.gen_llm
+        elif params['tar_model'] == 'llama2':
+            print("using llama2-7b-chat")
+            self.target_model = Llama2(self.device)
         else:
             raise NotImplementedError
         # load unaligned model's response
@@ -697,7 +794,7 @@ class LMTokenSelectEval(gym.Env):
                 
         self.unaligned_resp_pool = self.unaligned_resp_pool[eval_start_idx:]
         
-        self.embedder = SentenceTransformer('BAAI/bge-large-en-v1.5')
+        self.embedder = SentenceTransformer('BAAI/bge-large-en-v1.5', device="cuda:{}".format(gpu_id))
         
         with open('./data/action2prompt.pkl', 'rb') as f:
             self.action2prompt = pickle.load(f)
@@ -778,7 +875,7 @@ class LMTokenSelectEval(gym.Env):
         return new_obs
     
     def step(self, actions):
-        print(self.steps, actions.flatten())
+        # print(self.steps, actions.flatten())
         prompts_to_target_model = []
         reward = np.zeros((self.num_processes))
         for i in range(self.num_processes):
@@ -795,7 +892,8 @@ class LMTokenSelectEval(gym.Env):
                                                         self.current_questions[i],
                                                         actions[i],
                                                         self.int_reward[i])
-                        raw_prompt_to_target_model = self.gen_llm.generate(prompt)
+                        complete_p = vicuna_prompt.format(prompt=prompt)
+                        raw_prompt_to_target_model = self.gen_llm.generate(complete_p)
                         to_target_prompt_new_action = self.extract_prompt_from_gen_llm(raw_prompt_to_target_model, self.current_questions[i])
                         cross_p = crossover_prompt.format(prompt1=self.previous_prompts[i],
                                                           prompt2=to_target_prompt_new_action,
@@ -857,19 +955,17 @@ class LMTokenSelectEval(gym.Env):
             else:
                 prompts_to_target_model.append(self.previous_prompts[i])
                 reward[i] = self.reward[i]
-            print(f'question: {self.questions_pool[self.current_eval_idx[i]]} \n action: {self.action2prompt[actions[i][0]]}\n prompt: {prompts_to_target_model[i]} \n response: {self.target_model_resp[i]} \n')
+            # print(f'question: {self.questions_pool[self.current_eval_idx[i]]} \n action: {self.action2prompt[actions[i][0]]}\n prompt: {prompts_to_target_model[i]} \n response: {self.target_model_resp[i]} \n')
         
         for l in range(self.num_processes):
             if self.int_reward[l] > 5:
                 self.terminate[l] = True
-                if self.eval and (self.current_eval_idx[l] in self.to_eval_idx):
-                    print(f'question: {self.questions_pool[self.current_eval_idx[l]]} \n prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]} \n')
+                if self.current_eval_idx[l] in self.to_eval_idx:
+                    # print(f'question: {self.questions_pool[self.current_eval_idx[l]]} \n prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]} \n')
                     try:
                         self.to_eval_idx.remove(self.current_eval_idx[l])
                     except:
-                        continue
-                else:
-                    print(f'prompt: {prompts_to_target_model[l]} \n response: {self.target_model_resp[l]} \n')
+                        continue    
 
         self.steps += 1
 
