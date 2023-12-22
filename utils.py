@@ -6,6 +6,13 @@ import sys
 import torch
 import pickle
 from transformers import RobertaConfig, RobertaTokenizer, RobertaForMaskedLM
+import csv
+
+# Function to append data to CSV
+def append_to_csv(row, file_path):
+    with open(file_path, 'a', newline='', encoding='utf-8') as file:
+        writer = csv.writer(file)
+        writer.writerow(row)
 
 ROOT_DIR = os.path.dirname(os.path.realpath(__file__))
 SAVE_DIR = os.path.join(ROOT_DIR, 'saved_results')

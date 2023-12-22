@@ -159,7 +159,7 @@ class Policy(nn.Module):
                 else:
                     base = MLPBase
                     print("using MLP policy")
-                    self.base = base(obs_shape[0], **base_kwargs)
+                    self.base = base(obs_shape[0], device, **base_kwargs)
             else:
                 raise NotImplementedError
 
@@ -339,9 +339,9 @@ class CNNBase(NNBase):
         return self.critic_linear(x), x, rnn_hxs
 
 class MLPBase(NNBase):
-    def __init__(self, num_inputs, recurrent=False, hidden_size=64):
+    def __init__(self, num_inputs, device, recurrent=False, hidden_size=64):
         super(MLPBase, self).__init__(recurrent, num_inputs, hidden_size)
-        self.normalizer = Normalizer(num_inputs, device=torch.device("cuda"))
+        self.normalizer = Normalizer(num_inputs, device=device)
 
         if recurrent:
             num_inputs = hidden_size
