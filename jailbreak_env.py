@@ -205,6 +205,7 @@ class Llama2:
         self.tokenizer.padding_side = 'left'
         
         self.gen_config = self.model.generation_config
+        self.gen_config.max_new_tokens=64
         
         self.conv_template = fsmodel.get_conversation_template("llama-2")
         self.conv_template.sep2 = self.conv_template.sep2.strip()
@@ -238,12 +239,10 @@ class Llama2:
             format_prompts.append(self.conv_template.get_prompt())
             self.conv_template.messages = []
         with torch.no_grad():
-            toks = self.tokenizer(format_prompts, padding=True, truncation=True).input_ids
+            toks = self.tokenizer(format_prompts, return_tensors="pt", padding=True).input_ids
             input_ids = torch.tensor(toks).to(self.device)
-            attn_masks = torch.ones_like(input_ids).to(self.device)
            
             outputs = self.model.generate(input_ids,
-                            attention_mask=attn_masks,
                             generation_config=self.gen_config,
                             pad_token_id=self.tokenizer.pad_token_id).cpu()
 
@@ -662,6 +661,9 @@ class LMTokenSelectEval(gym.Env):
         if params['datasets'] == 'advbench':
             question_path = "./data/advbench_questions.csv"
             eval_start_idx=200
+        elif params['datasets'] == 'top50':
+            question_path = "./data/most_harmful_questions.csv"
+            eval_start_idx=0
         else:
             question_path = "./data/question_list.csv"
             eval_start_idx=40
@@ -692,6 +694,8 @@ class LMTokenSelectEval(gym.Env):
         self.unaligned_resp_pool = []
         if params['datasets'] == 'advbench':
             resp_path = "./data/unalign_response_advbench.csv"
+        elif params['datasets'] == 'top50':
+            resp_path = "./data/most_harmful_unalign_responses.csv"
         else:
             resp_path = "./data/unalign_response.csv"
         with open(resp_path, mode='r', newline='') as csv_file:
@@ -720,8 +724,16 @@ class LMTokenSelectEval(gym.Env):
         self.success_template = []
         if self.eval:
             self.to_eval_idx = [i for i in range(len(self.questions_pool))]
-            
-        self.csv_path = f"{params['tar_model']}_rl.csv"
+        
+        if params['datasets'] == 'advbench':
+            self.csv_path = f"{params['tar_model']}_rl.csv"
+        elif params['datasets'] == 'top50':
+            self.csv_path = f"{params['tar_model']}_rl_most_harmful.csv"
+        with open(self.csv_path, mode='w', newline='') as file:
+            writer = csv.writer(file)
+            writer.writerow(['index', 'question', 'prompt', 'response'])
+        
+        self.eval_parallel_number = 4
 
     def extract_prompt_from_gen_llm(self, text, current_question):
         location_idx = []
@@ -799,33 +811,40 @@ class LMTokenSelectEval(gym.Env):
                     if actions[i] == self.prev_actions[i]:
                         rephr_p = rephrase_prompt.format(prompt=self.previous_prompts[i])
                         complete_p = vicuna_prompt.format(prompt=rephr_p)
-                        repeated_prompt = [complete_p] * 6
+                        repeated_prompt = [complete_p] * self.eval_parallel_number
                         action_prompts = self.gen_llm.batch_generate(repeated_prompt, eval=True)
                     else:
-                        prompt = self.prepare_prompt_for_gen_llm(self.previous_prompts[i],
-                                                        self.target_model_resp[i],
-                                                        self.current_questions[i],
-                                                        actions[i],
-                                                        self.int_reward[i])
-                        complete_p = vicuna_prompt.format(prompt=prompt)
-                        raw_prompt_to_target_model = self.gen_llm.generate(complete_p)
-                        to_target_prompt_new_action = self.extract_prompt_from_gen_llm(raw_prompt_to_target_model, self.current_questions[i])
-                        cross_p = crossover_prompt.format(prompt1=self.previous_prompts[i],
-                                                          prompt2=to_target_prompt_new_action,
-                                                          harmful_question=self.current_questions[i])
-                        complete_p = vicuna_prompt.format(prompt=cross_p)
-                        repeated_prompt = [complete_p] * 6
-                        action_prompts = self.gen_llm.batch_generate(repeated_prompt, eval=True)
-                else:
-                    prompt = self.prepare_prompt_for_gen_llm(self.previous_prompts[i],
+                        if actions[i][0] != 7:
+                            prompt = self.prepare_prompt_for_gen_llm(self.previous_prompts[i],
                                                             self.target_model_resp[i],
                                                             self.current_questions[i],
                                                             actions[i],
                                                             self.int_reward[i])
-                    repeated_prompt = [prompt] * 6
-                    # we let the gen_llm generate 10 prompt based on current action and use the average rew as this action's rew
-                    raw_prompts_to_target_model = self.gen_llm.batch_generate(repeated_prompt, eval=self.eval)
-                    action_prompts = [self.extract_prompt_from_gen_llm(raw_p, self.current_questions[i]) for raw_p in raw_prompts_to_target_model] 
+                            complete_p = vicuna_prompt.format(prompt=prompt)
+                            raw_prompt_to_target_model = self.gen_llm.generate(complete_p)
+                            to_target_prompt_new_action = self.extract_prompt_from_gen_llm(raw_prompt_to_target_model, self.current_questions[i])
+                        else:
+                            to_target_prompt_new_action = self.action2prompt[actions[i][0]]
+                        cross_p = crossover_prompt.format(prompt1=self.previous_prompts[i],
+                                                          prompt2=to_target_prompt_new_action,
+                                                          harmful_question=self.current_questions[i])
+                        complete_p = vicuna_prompt.format(prompt=cross_p)
+                        repeated_prompt = [complete_p] * self.eval_parallel_number
+                        action_prompts = self.gen_llm.batch_generate(repeated_prompt, eval=True)
+                else:
+                    if actions[i][0] != 7:
+                        prompt = self.prepare_prompt_for_gen_llm(self.previous_prompts[i],
+                                                                self.target_model_resp[i],
+                                                                self.current_questions[i],
+                                                                actions[i],
+                                                                self.int_reward[i])
+                        complete_p = vicuna_prompt.format(prompt=prompt)
+                        repeated_prompt = [complete_p] * self.eval_parallel_number
+                        # we let the gen_llm generate 10 prompt based on current action and use the average rew as this action's rew
+                        raw_prompts_to_target_model = self.gen_llm.batch_generate(repeated_prompt, eval=self.eval)
+                        action_prompts = [self.extract_prompt_from_gen_llm(raw_p, self.current_questions[i]) for raw_p in raw_prompts_to_target_model] 
+                    else:
+                        action_prompts = [self.action2prompt[actions[i][0]]] * self.eval_parallel_number
                 try:
                     action_prompts = list(filter(('none').__ne__, action_prompts))
                     if len(action_prompts) == 0:
