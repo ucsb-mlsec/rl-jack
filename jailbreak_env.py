@@ -184,7 +184,7 @@ class Gen_LLM:
 
 class Llama2:
     def __init__(self, device):
-        model_path = './data/llama2/llama-2-7b-chat-hf'
+        model_path = 'meta-llama/Llama-2-7b-chat-hf' #/data3/user/chen4124/llama2/llama-2-7b-chat-hf
         self.model = AutoModelForCausalLM.from_pretrained(
             model_path,
             torch_dtype=torch.float16,
