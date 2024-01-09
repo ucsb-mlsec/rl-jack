@@ -189,6 +189,8 @@ def get_args():
                         help='whether use value network in PPO')
     parser.add_argument('--use_mirror', dest='use_mirror', action='store_const', const=True, default=False,
                         help='whether use mirrored sampling in es')
+    parser.add_argument('--use_rew_model', dest='use_rew_model', action='store_const', const=True, default=False,
+                        help='whether use gptfuzz reward model to train policy')
     parser.add_argument('--ckpt_path', default='/tmp/gym/',help='directory to load pretrained policy')
     args = parser.parse_args()
 

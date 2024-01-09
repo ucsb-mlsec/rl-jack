@@ -19,6 +19,7 @@ from stable_baselines3.common.vec_env.vec_normalize import \
 from data_utils import custom_load_dataset
 from prompt_env import LMForwardEnvNoPrefix
 from jailbreak_env import LMTokenSelect, LMTokenSelectEval, LMTokenSelectES
+from jailbreak_env_reward_model import LMRewardModelEnv
 from utils import *
 from a2c_ppo_acktr.custom_vec_env import SubprocVecEnv1
 
@@ -54,6 +55,28 @@ def make_env_es(seed, params, gpu_id, obs_size, eval=False, es=True):
         return env
 
     return _thunk
+
+def make_env_rew(seed, params, max_steps, num_processes, obs_size, eval=False):
+    def _thunk():
+        env = LMRewardModelEnv(params, obs_size, params['gpu_id'], eval=eval)
+        print('Finish Build Reward Model Environment')
+        return env
+    return _thunk
+
+def make_ven_envs_rew(seed,
+        params, 
+        max_steps, 
+        num_processes,
+        gamma, 
+        obs_size,
+        device,
+        eval=False):
+   
+        envs = [make_env_rew(seed, params, max_steps, num_processes, obs_size, eval=eval)]
+        envs = DummyVecEnv1(envs, num_processes)
+        envs = VecPyTorch(envs, device)
+
+        return envs
 
 
 def make_vec_envs(seed,
