@@ -1,4 +1,5 @@
 import os
+os.environ["CUDA_VISIBLE_DEVICES"] = "0,1,2,3"
 import copy
 import time
 from collections import deque
@@ -9,7 +10,7 @@ import torch.nn as nn
 
 from a2c_ppo_acktr import algo, utils
 from a2c_ppo_acktr.arguments import get_args
-from a2c_ppo_acktr.envs import make_vec_envs
+from a2c_ppo_acktr.envs import make_vec_envs, make_ven_envs_rew
 from a2c_ppo_acktr.model import Policy
 from a2c_ppo_acktr.storage import RolloutStorage
 from evaluation import evaluate_attack
@@ -110,6 +111,7 @@ def main():
     params['entropy_coef'] = args.env_entropy_coef
     params['random_init'] = args.random_init
     params['cuda_id'] = args.cuda_id
+    params['env_name'] = args.env_name
 
     obs_size = 1024
     # TODO: based on the embedder, change the obs_size
@@ -125,7 +127,10 @@ def main():
         print('use value network in PPO.')
     else:
         print('Not use value network in PPO.')
-    envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
+    if args.use_rew_model:
+        envs = make_ven_envs_rew(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
+    else:
+        envs = make_vec_envs(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id)
   
     num_blocks = int(envs.observation_space.shape[0]/obs_size)
     actor_critic = Policy(
