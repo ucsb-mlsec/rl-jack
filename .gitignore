@@ -1,4 +1,6 @@
 *.log
+*.csv
+*.sh
 *.ipynb
 commands.txt
 data/
