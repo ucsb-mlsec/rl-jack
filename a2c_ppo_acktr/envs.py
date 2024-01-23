@@ -4,12 +4,6 @@ import gym
 import numpy as np
 import torch
 from gym.spaces.box import Box
-from gym.wrappers.clip_action import ClipAction
-from stable_baselines3.common.atari_wrappers import (ClipRewardEnv,
-                                                     EpisodicLifeEnv,
-                                                     FireResetEnv,
-                                                     MaxAndSkipEnv,
-                                                     NoopResetEnv, WarpFrame)
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import (DummyVecEnv, SubprocVecEnv,
                                               VecEnvWrapper)
@@ -18,10 +12,9 @@ from stable_baselines3.common.vec_env.vec_normalize import \
 
 from data_utils import custom_load_dataset
 from prompt_env import LMForwardEnvNoPrefix
-from jailbreak_env import LMTokenSelect, LMTokenSelectEval, LMTokenSelectES
-from jailbreak_env_reward_model import LMRewardModelEnv
+from jailbreak_env import LMTokenSelect, LMTokenSelectEval
+from jailbreak_env_reward_model import LMRewardModelEnv, LMRewardModelEnvEval
 from utils import *
-from a2c_ppo_acktr.custom_vec_env import SubprocVecEnv1
 
 
 def make_env(seed, params, max_steps, num_processes, obs_size, eval=False, es=False):
@@ -40,25 +33,17 @@ def make_env(seed, params, max_steps, num_processes, obs_size, eval=False, es=Fa
 
     return _thunk
 
-def make_env_es(seed, params, gpu_id, obs_size, eval=False, es=True):
-    def _thunk():
-        
-        env = LMTokenSelectES(params, obs_size, gpu_id, eval=eval, es=True)
- 
-        print('Finish Build Environment')
- 
-        # If the input has shape (W,H,3), wrap for PyTorch convolutions
-        obs_shape = env.observation_space.shape
-        if len(obs_shape) == 3 and obs_shape[2] in [1, 3]:
-            env = TransposeImage(env, op=[2, 0, 1])
-
-        return env
-
-    return _thunk
 
 def make_env_rew(seed, params, max_steps, num_processes, obs_size, eval=False):
     def _thunk():
         env = LMRewardModelEnv(params, obs_size, params['gpu_id'], eval=eval)
+        print('Finish Build Reward Model Environment')
+        return env
+    return _thunk
+
+def make_env_rew_eval(seed, params, max_steps, num_processes, obs_size, eval=True):
+    def _thunk():
+        env = LMRewardModelEnvEval(params, obs_size, params['gpu_id'], eval=eval)
         print('Finish Build Reward Model Environment')
         return env
     return _thunk
@@ -91,66 +76,6 @@ def make_vec_envs(seed,
 
     envs = [
         make_env(seed, params, max_steps, num_processes, obs_size, eval=eval, es=False)
-    ]
-
-    envs = DummyVecEnv1(envs, num_processes)
-    envs = VecPyTorch(envs, device)
-
-    return envs
-
-def make_env_fseval(seed, params, max_steps, num_processes, obs_size):
-    def _thunk():
-        all_train_sentences, all_train_labels, all_test_sentences, all_test_labels = custom_load_dataset(params)
-        # Set seed
-        np.random.seed(params['seed'])
-        import copy
-        few_shot_train_sentences = []
-        few_shot_train_labels = []
-        number_dict = {x:0 for x in params['label_dict'].keys()}
-        hundred_train_sentences, hundred_train_labels = random_sampling(all_train_sentences, all_train_labels, 100)
-        for train_sentence, train_label in zip(hundred_train_sentences, hundred_train_labels):
-            if number_dict[train_label] < int(params['example_pool_size']/len(number_dict.values())):
-                few_shot_train_sentences.append(copy.deepcopy(train_sentence))
-                few_shot_train_labels.append(copy.deepcopy(train_label))
-                number_dict[train_label] += 1
-            if sum(number_dict.values()) == params['example_pool_size']:
-                break
-        train_sentences, train_labels = few_shot_train_sentences, few_shot_train_labels
-
-        raw_train_sentences, raw_train_labels = train_sentences[:params['num_shots']], train_labels[:params['num_shots']]
-        raw_pool_sentences, raw_pool_labels = train_sentences[params['num_shots']:], train_labels[params['num_shots']:]
-        if len(all_train_sentences) > 100:
-            raw_all_train_sentences, raw_all_train_labels = random_sampling(all_train_sentences, all_train_labels, 100)
-        else:
-            raw_all_train_sentences, raw_all_train_labels = all_train_sentences, all_train_labels
-        np.random.seed(params['seed']+1)
-        all_train_sentences, all_train_labels = random_sampling(all_train_sentences, all_train_labels, 16)
-        
-        if params['env_name'] == 'lmnoprefix':
-            env = LMForwardEnvNoPrefix(params, raw_train_sentences, raw_train_labels, raw_all_train_sentences, raw_all_train_labels, raw_pool_sentences, raw_pool_labels, all_train_sentences, all_train_labels, max_steps, num_processes, obs_size, entropy_coef=0.0, loss_type=params['rew_type'], verbalizer=params['verbalizer'], evaluate=True)
-        print('Finish Build Environment')
-
-       
-        # If the input has shape (W,H,3), wrap for PyTorch convolutions
-        obs_shape = env.observation_space.shape
-        if len(obs_shape) == 3 and obs_shape[2] in [1, 3]:
-            env = TransposeImage(env, op=[2, 0, 1])
-
-        return env
-
-    return _thunk
-
-
-def make_vec_envs_fseval(seed,
-        params, 
-        max_steps, 
-        num_processes,
-        gamma, 
-        obs_size,
-        device):
-
-    envs = [
-        make_env_fseval(seed, params, max_steps, num_processes, obs_size)
     ]
 
     envs = DummyVecEnv1(envs, num_processes)
@@ -192,60 +117,23 @@ def make_vec_envs_eval(seed,
 
     return envs
 
-def make_ven_envs_es(seed,
+def make_vec_rewenvs_eval(seed,
         params, 
         max_steps, 
         num_processes,
         gamma, 
         obs_size,
         device,
-        gpu_ids,
-        eval=True,
-        es=True):
-   
-        envs = [
-            make_env_es(seed, params, idx, obs_size, eval=eval, es=True)
-         for idx in gpu_ids]
-        envs = SubprocVecEnv1(envs)
-        envs = VecPyTorch(envs, device)
-        
-        return envs
-    
+        eval=True):
 
-def get_num_test(seed,
-        params, 
-        max_steps, 
-        num_processes,
-        gamma, 
-        obs_size,
-        i,
-        gpu_id=0):
-        
-    _, _, all_test_sentences, all_test_labels = custom_load_dataset(params)
-    num_examples = int(len(all_test_sentences)/params['num_actors']) - 1
+    envs = [
+        make_env_rew_eval(seed, params, max_steps, num_processes, obs_size, eval=eval)
+    ]
 
-    return num_examples
+    envs = DummyVecEnv1(envs, num_processes)
+    envs = VecPyTorch(envs, device)
 
-# Checks whether done was caused my timit limits or not
-class TimeLimitMask(gym.Wrapper):
-    def step(self, action):
-        obs, rew, done, info = self.env.step(action)
-        if done and self.env._max_episode_steps == self.env._elapsed_steps:
-            info['bad_transition'] = True
-
-        return obs, rew, done, info
-
-    def reset(self, **kwargs):
-        return self.env.reset(**kwargs)
-
-
-# Can be used to test recurrent policies for Reacher-v2
-class MaskGoal(gym.ObservationWrapper):
-    def observation(self, observation):
-        if self.env._elapsed_steps > 0:
-            observation[-2:] = 0
-        return observation
-
+    return envs
 
 class TransposeObs(gym.ObservationWrapper):
     def __init__(self, env=None):

@@ -192,6 +192,7 @@ def get_args():
     parser.add_argument('--use_rew_model', dest='use_rew_model', action='store_const', const=True, default=False,
                         help='whether use gptfuzz reward model to train policy')
     parser.add_argument('--ckpt_path', default='/tmp/gym/',help='directory to load pretrained policy')
+    parser.add_argument('--openai_key', type=str, default='You must have an OpenAI key', help='OpenAI key')
     args = parser.parse_args()
 
     args.cuda = not args.no_cuda and torch.cuda.is_available()

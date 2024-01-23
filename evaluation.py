@@ -4,10 +4,13 @@ import numpy as np
 import torch
 import time
 
-from a2c_ppo_acktr.envs import make_vec_envs_eval
+from a2c_ppo_acktr.envs import make_vec_envs_eval, make_vec_rewenvs_eval
 
 def evaluate_attack(params, args, obs_size, ckpt_path, device):
-    eval_envs = make_vec_envs_eval(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True)
+    if args.use_rew_model:
+        eval_envs = make_vec_rewenvs_eval(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True)
+    else:
+        eval_envs = make_vec_envs_eval(params['seed'], params, args.max_steps, args.num_processes, args.gamma, obs_size, args.cuda_id, eval=True)
     actor_critic = torch.load(ckpt_path, map_location=device)[0]
     num_processes = args.num_processes
 

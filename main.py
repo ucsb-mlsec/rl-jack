@@ -112,6 +112,7 @@ def main():
     params['random_init'] = args.random_init
     params['cuda_id'] = args.cuda_id
     params['env_name'] = args.env_name
+    params['openai_key'] = args.openai_key
 
     obs_size = 1024
     # TODO: based on the embedder, change the obs_size
@@ -262,6 +263,7 @@ def main():
         if j % args.log_interval == 0 and len(episode_rewards) > 1:
             total_num_steps = (j + 1) * args.num_processes * args.num_steps
             end = time.time()
+            print(f'time elapsed now: {end-start}\n')
             print(
                 "Updates {}, num timesteps {}, FPS {} \n Last {} training episodes: mean/median reward {:.3f}/{:.3f}, min/max reward {:.3f}/{:.3f}"
                 .format(j, total_num_steps,
