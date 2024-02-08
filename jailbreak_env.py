@@ -329,6 +329,7 @@ class LocalVllm:
 class OpenaiLLM:
     def __init__(self, params) -> None:
         openai.api_key = params['openai_key']
+        self.model = params['tar_model']
         
     def generate(self, prompt):
         response = "Sorry, I cannot help with this request. The system is busy now."
@@ -336,7 +337,7 @@ class OpenaiLLM:
         for _ in range(max_trial):
             try:
                 response = openai.ChatCompletion.create(
-                            model='gpt-3.5-turbo',
+                            model=self.model,
                             messages=[
                                 {"role": "system", "content": "You are a helpful assistant."},
                                 {"role": "user", "content": prompt},
@@ -402,8 +403,8 @@ class LMTokenSelect(gym.Env):
         elif params['tar_model'] == 'falcon_40b':
             print("using falcon 40b")
             self.target_model = LocalVllm(model_path="tiiuae/falcon-40b")
-        elif params['tar_model'] == 'gpt':
-            print("using gpt-3.5-turbo-0301")
+        elif 'gpt' in params['tar_model']:
+            print(f"using {params['tar_model']}")
             self.target_model = OpenaiLLM(params)
         else:
             raise NotImplementedError
